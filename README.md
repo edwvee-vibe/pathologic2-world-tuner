@@ -32,7 +32,7 @@ Everything is changed in memory at runtime. The mod does not modify game files, 
 - **Free camera** (**F9**) and **image** (post-processing): fly with the world stopped or running, houses load around
   the camera, depth of field, the engine's colour filters (exposure, contrast, saturation, white balance, bloom,
   vignette, chromatic aberration and more).
-- **Memory & loading**: hitch monitor, the game's memory cleanup, garbage collector, loading and texture streaming.
+- **Memory & loading**: hitch monitor, a recorder of what the game loads while you walk, the game's memory cleanup, garbage collector, loading and texture streaming.
 - Also: **time of day**, **physics rate** (30 Hz in the game, 5-1000 Hz), player movement speeds, a smoother stop when
   running ends (off by default) and no field-of-view kick on landing after a jump (removed by default).
 
@@ -201,6 +201,21 @@ The author has not noticed a clear effect from these settings.
   collection, the game's memory cleanup, scenes loaded or unloaded). Runs while the tab is open, or always if switched
   on; can write hitches to `LogOutput.log` with the local time (`Hitch at 21:14:03.512: 90 ms (game memory cleanup)`),
   to match them with a frame-time graph or the game's `Player.log`.
+- **Load recorder**: press *Start recording*, close the window, walk or run across the town, then *Stop recording*.
+  Files go to `BepInEx\WorldTunerRecordings\<date_time>\`:
+  - `frames.csv`: every frame with its length and what ran in it: the game's scene loader, binding a loaded
+    scene to the game's objects, blocking resource loads, NPC and prop spawns, garbage collections, the game's cleanup,
+    and the names of the scenes loaded or unloaded.
+  - `events.csv`: every scene request, load, unload and binding, prefab spawns, blocking loads, and frames over the
+    hitch threshold. Each line has the local time, the game day and your position.
+  - `scenes.csv`: one line per scene, with the time from request to load, the length of the frame it appeared in,
+    binding time, unload frame, the number of objects, renderers and scripts, and what it brought into memory that
+    was not there before (textures, meshes, materials, shader variants, sounds, with sizes). Written every 30 s and on stop.
+  - `scripts.csv`: the scripts in each scene. `resources.csv`: resources the game asked for, with counts.
+
+  The hooks exist only while recording. Listing a scene's assets takes a few ms, a few frames after the scene
+  appears. That time has its own column and is not counted as the game's. It can be switched off. A key for
+  start/stop can be set in the config (`[Recorder] Key`, none by default).
 - **The game's memory cleanup**: the game keeps the garbage collector off. When a game starts, when you enter a house
   or change location, and every 1000 s of game time it pauses the game with a small loading icon, unloads unused
   assets and collects all garbage. The timer can be changed or switched off; "Clean up now" runs it at once.

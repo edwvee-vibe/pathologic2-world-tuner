@@ -45,6 +45,52 @@ namespace Pathologic2WorldTuner
                             "Scenes are houses and districts being loaded. Play with the window closed, then come back here or read the log.",
                 hintStyle);
 
+            // --- load recorder
+            GUILayout.Space(10);
+            GUILayout.Label("Load recorder", headerStyle);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(SceneRecorder.Recording ? "Stop recording" : "Start recording",
+                    SceneRecorder.Recording ? selectedButton : GUI.skin.button, GUILayout.Width(150)))
+            {
+                SceneRecorder.Toggle();
+            }
+            GUI.enabled = !SceneRecorder.Recording;
+            PlainToggle(SceneRecorder.ScanAssets, " List the assets of each loaded scene");
+            GUI.enabled = true;
+            GUILayout.FlexibleSpace();
+            if (SceneRecorder.Folder != null && GUILayout.Button("Open folder", GUILayout.Width(110)))
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(SceneRecorder.Folder);
+                }
+                catch (System.Exception e)
+                {
+                    Plugin.Log.LogWarning("Cannot open the folder: " + e.Message);
+                }
+            }
+            GUILayout.EndHorizontal();
+            if (SceneRecorder.LastError != null)
+            {
+                GUILayout.Label("Cannot record: " + SceneRecorder.LastError, warnStyle);
+            }
+            else if (SceneRecorder.Recording)
+            {
+                float t = Time.realtimeSinceStartup - SceneRecorder.StartedAt;
+                GUILayout.Label($"Recording for {(int)(t / 60)}:{(int)(t % 60):00}: {SceneRecorder.LoadsSeen} scenes loaded, " +
+                                $"{SceneRecorder.UnloadsSeen} unloaded, {SceneRecorder.HitchesSeen} frames over {HitchMonitor.ThresholdMs.Value:0} ms", valueStyle);
+            }
+            if (SceneRecorder.Folder != null)
+            {
+                GUILayout.Label("Files: " + SceneRecorder.Folder, valueStyle);
+            }
+            GUILayout.Label("Start, close the window and walk or run across the town; stop when done. Every frame is written with what the " +
+                            "game's loader, scene binding, resource loads and prefab spawns took in it, plus every scene request, load and " +
+                            "unload with your position and the game day. scenes.csv sums it up per scene (written every 30 s and on stop). " +
+                            "The hooks exist only while recording. Listing assets costs a few ms a few frames after each scene appears; " +
+                            "that time has its own column and is not counted as the game's." +
+                            (SceneRecorder.Key.Value.MainKey != KeyCode.None ? $" Key: {SceneRecorder.Key.Value}." : ""), hintStyle);
+
             // --- memory
             MemoryStats.Refresh();
             GUILayout.Space(10);

@@ -1,0 +1,1075 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using AssetDatabases;
+using BepInEx;
+using BepInEx.Configuration;
+using Engine.Common.Services;
+using Engine.Impl.Services;
+using Engine.Services.Engine.Assets;
+using Engine.Source.Components;
+using HarmonyLib;
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Profiling;
+using UnityEngine.SceneManagement;
+
+namespace Pathologic2WorldTuner
+{
+    /// <summary>
+    /// Records what the game loads while you walk, to find out what makes the hitches and what would be worth loading ahead.
+    /// How the game loads a house or district [code]: StaticModelComponent -> AssetLoader.CreateSceneAsset -> SceneAsset.Update
+    /// -> AssetDatabaseBuild.LoadSceneAsync (SceneManager.LoadSceneAsync, additive) -> sceneLoaded -> StaticModelComponent.OnLoad
+    /// binds the game's entities to the scene objects one per frame. Unloading: SceneAsset.Update -> SceneManager.UnloadSceneAsync.
+    /// Street NPCs and props come from prefabs: Resources.LoadAsync, then DynamicModelComponent.OnLoad instantiates them.
+    /// The hooks are installed only while recording (own Harmony instance). Output: BepInEx\WorldTunerRecordings\&lt;time&gt;\
+    /// frames.csv (every frame and what ran in it), events.csv, scenes.csv (per scene, written every 30 s and on stop), scripts.csv.
+    /// </summary>
+    [DefaultExecutionOrder(-31999)]
+    internal sealed class SceneRecorder : MonoBehaviour
+    {
+        internal static ConfigEntry<bool> ScanAssets;
+        internal static ConfigEntry<KeyboardShortcut> Key;
+
+        internal static bool Recording { get; private set; }
+        internal static string Folder { get; private set; }
+        internal static float StartedAt;
+        internal static int LoadsSeen, UnloadsSeen, HitchesSeen;
+        internal static string LastError;
+
+        private static SceneRecorder instance;
+        private static Harmony harmony;
+
+        // ---------------------------------------------------------------- per-frame bucket
+        private sealed class Bucket
+        {
+            public int Frame = -1;
+            public double LoaderMs, BindMs, SyncLoadMs, InstantiateMs, ScanMs, RequestMs, UnloadCallMs;
+            public int Loaded, Unloaded, Requests, PrefabRequests, SyncLoads, Instantiates;
+            public readonly List<string> LoadedPaths = new List<string>();
+            public readonly List<string> UnloadedPaths = new List<string>();
+            public readonly StringBuilder Notes = new StringBuilder();
+
+            public void Reset(int frame)
+            {
+                Frame = frame;
+                LoaderMs = BindMs = SyncLoadMs = InstantiateMs = ScanMs = RequestMs = UnloadCallMs = 0;
+                Loaded = Unloaded = Requests = PrefabRequests = SyncLoads = Instantiates = 0;
+                LoadedPaths.Clear();
+                UnloadedPaths.Clear();
+                Notes.Length = 0;
+            }
+        }
+
+        private static Bucket cur = new Bucket(), prev = new Bucket();
+
+        private static Bucket B
+        {
+            get
+            {
+                int f = Time.frameCount;
+                if (cur.Frame != f)
+                {
+                    Bucket t = prev;
+                    prev = cur;
+                    cur = t;
+                    cur.Reset(f);
+                }
+                return cur;
+            }
+        }
+
+        // ---------------------------------------------------------------- per-scene summary
+        private sealed class SceneStats
+        {
+            public string Path, Kind;
+            public int Loads, Unloads, Scans;
+            public double LatencySum, LatencyMax;
+            public double LoadFrameMax, LoadFrameFirst = -1, LoadExtraSum;
+            public double UnloadFrameMax, UnloadCallMax;
+            public double BindSum, BindMaxFrame, BindCur;
+            public int BindFramesCur, BindFramesSum, BindsDone;
+            public int Objects, Renderers, Materials, Scripts, ScriptTypes;
+            public int NewTextures, NewMeshes, NewMaterials, NewAudio, NewVariants;
+            public long NewTextureBytes, NewMeshBytes, NewAudioBytes;
+            public double ScanMs;
+            public float RequestedAt = -1f;
+        }
+
+        private static readonly Dictionary<string, SceneStats> scenes = new Dictionary<string, SceneStats>();
+        private static readonly Dictionary<string, int> prefabRequests = new Dictionary<string, int>();
+
+        // Assets that were in memory: instance ids (no references, so nothing is kept alive), rebuilt after every unload of unused assets.
+        private static readonly HashSet<int> seenTextures = new HashSet<int>(), seenMeshes = new HashSet<int>(),
+            seenMaterials = new HashSet<int>(), seenAudio = new HashSet<int>();
+        private static readonly HashSet<string> seenVariants = new HashSet<string>();
+        private static bool rebaselinePending;
+        private static int rebaselineAtFrame;
+
+        private struct PendingScan
+        {
+            public Scene Scene;
+            public string Path;
+            public int Frame;
+        }
+
+        private static readonly Queue<PendingScan> scanQueue = new Queue<PendingScan>();
+
+        // ---------------------------------------------------------------- output
+        private static StreamWriter framesOut, eventsOut;
+        private static readonly double TickMs = 1000.0 / Stopwatch.Frequency;
+        private static long lastFrameTs;
+        private static float nextFlush, nextSummary;
+        private static int lastGc;
+        private static bool lastCleanup;
+        private static readonly float[] recent = new float[121];
+        private static int recentCount, recentPos;
+        private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+        internal static void BindConfig(ConfigFile cfg)
+        {
+            ScanAssets = cfg.Bind("Recorder", "ScanAssets", true,
+                "While recording, list each loaded scene's objects, scripts, textures, meshes, materials and shader variants " +
+                "(a few frames after the scene appears; the time it takes is written in its own column).");
+            Key = cfg.Bind("Recorder", "Key", KeyboardShortcut.Empty, "Key to start and stop recording without the window (none by default).");
+        }
+
+        internal static void Attach(GameObject host)
+        {
+            instance = host.AddComponent<SceneRecorder>();
+            instance.enabled = false;
+        }
+
+        internal static void Toggle()
+        {
+            if (Recording)
+            {
+                Stop();
+            }
+            else
+            {
+                Start();
+            }
+        }
+
+        internal static void Start()
+        {
+            if (Recording || instance == null)
+            {
+                return;
+            }
+            LastError = null;
+            try
+            {
+                Folder = Path.Combine(Path.Combine(Paths.BepInExRootPath, "WorldTunerRecordings"), DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
+                Directory.CreateDirectory(Folder);
+                framesOut = new StreamWriter(Path.Combine(Folder, "frames.csv"), false, new UTF8Encoding(false), 1 << 16);
+                eventsOut = new StreamWriter(Path.Combine(Folder, "events.csv"), false, new UTF8Encoding(false), 1 << 16);
+                framesOut.WriteLine("frame,clock,t_s,frame_ms,loader_ms,bind_ms,sync_load_ms,spawn_ms,recorder_scan_ms," +
+                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,gc,cleanup,notes");
+                eventsOut.WriteLine("clock,t_s,frame,game_time,kind,name,ms,info,x,y,z");
+            }
+            catch (Exception e)
+            {
+                LastError = e.Message;
+                Plugin.Log.LogError("Recorder: cannot create the output files: " + e);
+                CloseFiles();
+                return;
+            }
+
+            scenes.Clear();
+            prefabRequests.Clear();
+            scanQueue.Clear();
+            seenVariants.Clear();
+            LoadsSeen = UnloadsSeen = HitchesSeen = 0;
+            recentCount = recentPos = 0;
+            Rebaseline();
+
+            // PatchAll(type) handles only that class, not its nested ones: every hook class is patched on its own, so one
+            // failure (a game update) loses only its part of the data.
+            harmony = harmony ?? new Harmony(Plugin.Guid + ".recorder");
+            var hooked = new List<string>();
+            foreach (Type t in typeof(RecorderPatches).GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
+            {
+                try
+                {
+                    harmony.CreateClassProcessor(t).Patch();
+                    hooked.Add(t.Name);
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogError($"Recorder: hook {t.Name} failed, the recording will miss that part: {e}");
+                    Event("error", t.Name, 0, e.GetType().Name + ": " + e.Message, false);
+                }
+            }
+            Plugin.Log.LogInfo("Recorder: hooks " + string.Join(", ", hooked.ToArray()));
+
+            Recording = true;
+            StartedAt = Time.realtimeSinceStartup;
+            lastFrameTs = Stopwatch.GetTimestamp();
+            lastGc = GC.CollectionCount(0);
+            lastCleanup = MemoryTweaks.CleanupRunning;
+            nextFlush = Time.unscaledTime + 5f;
+            nextSummary = Time.unscaledTime + 30f;
+            cur.Reset(Time.frameCount);
+            prev.Reset(-1);
+            instance.enabled = true;
+            Event("start", Application.version, 0, $"scan assets: {ScanAssets.Value}; baseline: {seenTextures.Count} textures, " +
+                $"{seenMeshes.Count} meshes, {seenMaterials.Count} materials, {seenAudio.Count} audio clips in memory", true);
+            Plugin.ShowMessage("Recording loads: " + Folder);
+        }
+
+        internal static void Stop()
+        {
+            if (!Recording)
+            {
+                return;
+            }
+            Recording = false;
+            if (instance != null)
+            {
+                instance.enabled = false;
+            }
+            try
+            {
+                harmony?.UnpatchSelf();
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogError("Recorder: unpatching failed: " + e);
+            }
+            Event("stop", "", 0, $"{LoadsSeen} scenes loaded, {UnloadsSeen} unloaded, {HitchesSeen} hitches", false);
+            WriteSummary();
+            CloseFiles();
+            scanQueue.Clear();
+            Plugin.ShowMessage($"Recording stopped: {LoadsSeen} scenes loaded, {HitchesSeen} hitches. Files: {Folder}");
+        }
+
+        private static void CloseFiles()
+        {
+            try { framesOut?.Dispose(); } catch { }
+            try { eventsOut?.Dispose(); } catch { }
+            framesOut = eventsOut = null;
+        }
+
+        private void OnDestroy()
+        {
+            if (Recording)
+            {
+                Stop();
+            }
+        }
+
+        // ---------------------------------------------------------------- frame loop
+
+        private void Update()
+        {
+            long now = Stopwatch.GetTimestamp();
+            float ms = (float)((now - lastFrameTs) * TickMs);
+            lastFrameTs = now;
+            int frame = Time.frameCount;
+
+            Bucket b = B; // rolls the buckets: prev is now the frame that has just ended (if anything happened in it)
+            try
+            {
+                CloseFrame(frame - 1, ms, prev.Frame == frame - 1 ? prev : null);
+            }
+            catch (Exception e)
+            {
+                Plugin.LogOnce("recorder.frame", "Recorder: " + e);
+            }
+
+            if (rebaselinePending && frame >= rebaselineAtFrame && !MemoryTweaks.CleanupRunning)
+            {
+                rebaselinePending = false;
+                Rebaseline();
+                Event("rebaseline", "", 0, $"{seenTextures.Count} textures, {seenMeshes.Count} meshes in memory after unloading unused assets", false);
+            }
+
+            if (scanQueue.Count > 0 && scanQueue.Peek().Frame + 3 <= frame)
+            {
+                PendingScan p = scanQueue.Dequeue();
+                long t0 = Stopwatch.GetTimestamp();
+                try
+                {
+                    if (p.Scene.IsValid() && p.Scene.isLoaded)
+                    {
+                        Scan(p.Scene, p.Path);
+                    }
+                }
+                catch (Exception e)
+                {
+                    Plugin.LogOnce("recorder.scan", "Recorder: scene scan failed: " + e);
+                }
+                double scanMs = (Stopwatch.GetTimestamp() - t0) * TickMs;
+                b.ScanMs += scanMs;
+                if (scenes.TryGetValue(p.Path, out SceneStats s))
+                {
+                    s.ScanMs += scanMs;
+                }
+            }
+
+            if (Time.unscaledTime >= nextFlush)
+            {
+                nextFlush = Time.unscaledTime + 5f;
+                framesOut?.Flush();
+                eventsOut?.Flush();
+            }
+            if (Time.unscaledTime >= nextSummary)
+            {
+                nextSummary = Time.unscaledTime + 30f;
+                WriteSummary();
+            }
+        }
+
+        private static void CloseFrame(int frame, float ms, Bucket b)
+        {
+            int gc = GC.CollectionCount(0);
+            int gcDelta = gc - lastGc;
+            lastGc = gc;
+            bool cleanup = MemoryTweaks.CleanupRunning;
+            if (cleanup != lastCleanup)
+            {
+                Event(cleanup ? "cleanup-start" : "cleanup-end", "", 0, "the game's memory cleanup", false);
+                if (!cleanup)
+                {
+                    RequestRebaseline();
+                }
+            }
+            bool cleanupFrame = cleanup || lastCleanup;
+            lastCleanup = cleanup;
+
+            float baseline = Median();
+            Push(ms);
+
+            if (framesOut != null)
+            {
+                StringBuilder sb = Line;
+                sb.Length = 0;
+                sb.Append(frame).Append(',').Append(DateTime.Now.ToString("HH:mm:ss.fff", Inv)).Append(',')
+                    .Append(F(Time.realtimeSinceStartup - StartedAt, "0.000")).Append(',').Append(F(ms, "0.00")).Append(',');
+                if (b != null)
+                {
+                    sb.Append(F(b.LoaderMs)).Append(',').Append(F(b.BindMs)).Append(',').Append(F(b.SyncLoadMs)).Append(',')
+                        .Append(F(b.InstantiateMs)).Append(',').Append(F(b.ScanMs)).Append(',')
+                        .Append(b.Requests).Append(',').Append(b.Loaded).Append(',').Append(b.Unloaded).Append(',')
+                        .Append(b.PrefabRequests).Append(',').Append(b.SyncLoads).Append(',').Append(b.Instantiates).Append(',');
+                }
+                else
+                {
+                    sb.Append("0,0,0,0,0,0,0,0,0,0,0,");
+                }
+                sb.Append(gcDelta).Append(',').Append(cleanupFrame ? 1 : 0).Append(',');
+                if (b != null && b.Notes.Length > 0)
+                {
+                    sb.Append(Csv(b.Notes.ToString()));
+                }
+                framesOut.WriteLine(sb.ToString());
+            }
+
+            if (b != null)
+            {
+                foreach (string path in b.LoadedPaths)
+                {
+                    SceneStats s = Stats(path);
+                    if (s.LoadFrameFirst < 0)
+                    {
+                        s.LoadFrameFirst = ms;
+                    }
+                    s.LoadFrameMax = Math.Max(s.LoadFrameMax, ms);
+                    s.LoadExtraSum += Math.Max(0f, ms - baseline);
+                }
+                foreach (string path in b.UnloadedPaths)
+                {
+                    SceneStats s = Stats(path);
+                    s.UnloadFrameMax = Math.Max(s.UnloadFrameMax, ms);
+                }
+            }
+
+            if (ms >= HitchMonitor.ThresholdMs.Value && frame > 1)
+            {
+                HitchesSeen++;
+                string what = b == null ? "nothing hooked ran"
+                    : FormattableString.Invariant($"loader {b.LoaderMs:0.0} ms (binding {b.BindMs:0.0}), sync loads {b.SyncLoadMs:0.0} ms, ") +
+                      FormattableString.Invariant($"spawns {b.InstantiateMs:0.0} ms, recorder scan {b.ScanMs:0.0} ms; scenes loaded {b.Loaded}, unloaded {b.Unloaded}");
+                if (gcDelta > 0) what += $"; garbage collection x{gcDelta}";
+                if (cleanupFrame) what += "; game memory cleanup";
+                Event("hitch", "", ms, what + FormattableString.Invariant($"; typical frame {baseline:0.0} ms"), false);
+            }
+        }
+
+        private static readonly StringBuilder Line = new StringBuilder(256);
+
+        private static void Push(float ms)
+        {
+            recent[recentPos] = ms;
+            recentPos = (recentPos + 1) % recent.Length;
+            if (recentCount < recent.Length) recentCount++;
+        }
+
+        private static readonly float[] sorted = new float[121];
+
+        private static float Median()
+        {
+            if (recentCount == 0) return 0f;
+            Array.Copy(recent, sorted, recentCount);
+            Array.Sort(sorted, 0, recentCount);
+            return sorted[recentCount / 2];
+        }
+
+        // ---------------------------------------------------------------- events from the game
+
+        internal static void OnSceneLoaded(Scene scene)
+        {
+            if (!Recording) return;
+            string path = scene.path;
+            Bucket b = B;
+            b.Loaded++;
+            b.LoadedPaths.Add(path);
+            Note(b, "+" + scene.name);
+            LoadsSeen++;
+            SceneStats s = Stats(path);
+            s.Loads++;
+            string info = "";
+            if (s.RequestedAt >= 0f)
+            {
+                double latency = Time.realtimeSinceStartup - s.RequestedAt;
+                s.LatencySum += latency;
+                s.LatencyMax = Math.Max(s.LatencyMax, latency);
+                s.RequestedAt = -1f;
+                info = FormattableString.Invariant($"{latency:0.000} s after the request");
+            }
+            else
+            {
+                info = "not requested through the game's loader";
+            }
+            Event("loaded", path, 0, info + "; load #" + s.Loads, true);
+            if (ScanAssets.Value)
+            {
+                scanQueue.Enqueue(new PendingScan { Scene = scene, Path = path, Frame = Time.frameCount });
+            }
+        }
+
+        internal static void OnSceneUnloaded(Scene scene)
+        {
+            if (!Recording) return;
+            string path = scene.path;
+            Bucket b = B;
+            b.Unloaded++;
+            b.UnloadedPaths.Add(path);
+            Note(b, "-" + scene.name);
+            UnloadsSeen++;
+            Stats(path).Unloads++;
+            Event("unloaded", path, 0, "", false);
+        }
+
+        internal static void OnSceneRequested(string path, double callMs)
+        {
+            Bucket b = B;
+            b.Requests++;
+            b.RequestMs += callMs;
+            SceneStats s = Stats(path);
+            s.RequestedAt = Time.realtimeSinceStartup;
+            Event("request", path, callMs, "", true);
+        }
+
+        internal static void OnUnloadRequested(string path, double callMs)
+        {
+            Bucket b = B;
+            b.UnloadCallMs += callMs;
+            SceneStats s = Stats(path);
+            s.UnloadCallMax = Math.Max(s.UnloadCallMax, callMs);
+            if (s.BindCur > 0 || s.BindFramesCur > 0)
+            {
+                FinishBind(s, "unloaded before binding finished");
+            }
+            Event("unload-request", path, callMs, "", true);
+        }
+
+        internal static void OnLoaderUpdate(double ms)
+        {
+            B.LoaderMs += ms;
+        }
+
+        internal static void OnBindStep(string path, double ms, bool done)
+        {
+            B.BindMs += ms;
+            if (path == null) return;
+            SceneStats s = Stats(path);
+            s.BindCur += ms;
+            s.BindFramesCur++;
+            s.BindMaxFrame = Math.Max(s.BindMaxFrame, ms);
+            if (done)
+            {
+                FinishBind(s, "");
+            }
+        }
+
+        private static void FinishBind(SceneStats s, string info)
+        {
+            s.BindSum += s.BindCur;
+            s.BindFramesSum += s.BindFramesCur;
+            s.BindsDone++;
+            Event("bound", s.Path, s.BindCur, $"{s.BindFramesCur} steps {info}".Trim(), false);
+            s.BindCur = 0;
+            s.BindFramesCur = 0;
+        }
+
+        internal static void OnResourceAsync(string path)
+        {
+            Bucket b = B;
+            b.PrefabRequests++;
+            prefabRequests.TryGetValue(path ?? "", out int n);
+            prefabRequests[path ?? ""] = n + 1;
+            if (n == 0)
+            {
+                Event("resource-request", path, 0, "first request this recording", false);
+            }
+        }
+
+        internal static void OnSyncLoad(string path, double ms)
+        {
+            Bucket b = B;
+            b.SyncLoads++;
+            b.SyncLoadMs += ms;
+            if (ms >= 1.0)
+            {
+                Note(b, "sync " + Short(path) + " " + F(ms, "0.0") + "ms");
+                Event("sync-load", path, ms, "Resources.Load (blocks the frame)", false);
+            }
+        }
+
+        internal static void OnInstantiate(string name, double ms)
+        {
+            Bucket b = B;
+            b.Instantiates++;
+            b.InstantiateMs += ms;
+            if (ms >= 1.0)
+            {
+                Note(b, "spawn " + Short(name) + " " + F(ms, "0.0") + "ms");
+                Event("spawn", name, ms, "prefab instantiated", false);
+            }
+        }
+
+        internal static void RequestRebaseline()
+        {
+            rebaselinePending = true;
+            rebaselineAtFrame = Time.frameCount + 2;
+        }
+
+        // ---------------------------------------------------------------- scan of a loaded scene
+
+        private static readonly List<GameObject> roots = new List<GameObject>();
+        private static readonly List<Transform> transforms = new List<Transform>(4096);
+        private static readonly List<Renderer> renderers = new List<Renderer>(2048);
+        private static readonly List<Material> mats = new List<Material>(16);
+        private static readonly List<MeshFilter> filters = new List<MeshFilter>(2048);
+        private static readonly List<MeshCollider> colliders = new List<MeshCollider>(512);
+        private static readonly List<AudioSource> audio = new List<AudioSource>(64);
+        private static readonly List<MonoBehaviour> behaviours = new List<MonoBehaviour>(2048);
+        private static readonly List<int> texIds = new List<int>(16);
+        private static readonly HashSet<int> sceneMats = new HashSet<int>();
+        private static readonly Dictionary<string, int> scriptCounts = new Dictionary<string, int>();
+
+        private static void Scan(Scene scene, string path)
+        {
+            SceneStats s = Stats(path);
+            bool first = s.Scans == 0;
+            s.Scans++;
+            int objects = 0, rendererCount = 0, newTex = 0, newMesh = 0, newMat = 0, newAudio = 0, newVar = 0;
+            long texBytes = 0, meshBytes = 0, audioBytes = 0;
+            sceneMats.Clear();
+            scriptCounts.Clear();
+            int scriptCount = 0;
+
+            scene.GetRootGameObjects(roots);
+            foreach (GameObject root in roots)
+            {
+                root.GetComponentsInChildren(true, transforms);
+                objects += transforms.Count;
+
+                root.GetComponentsInChildren(true, renderers);
+                rendererCount += renderers.Count;
+                foreach (Renderer r in renderers)
+                {
+                    r.GetSharedMaterials(mats);
+                    foreach (Material m in mats)
+                    {
+                        if (m == null || !sceneMats.Add(m.GetInstanceID())) continue;
+                        if (seenMaterials.Add(m.GetInstanceID())) newMat++;
+                        Shader sh = m.shader;
+                        string variant = (sh != null ? sh.name : "?") + "|" + string.Join(" ", Sorted(m.shaderKeywords));
+                        if (seenVariants.Add(variant)) newVar++;
+                        m.GetTexturePropertyNameIDs(texIds);
+                        foreach (int id in texIds)
+                        {
+                            Texture t = m.GetTexture(id);
+                            if (t != null && seenTextures.Add(t.GetInstanceID()))
+                            {
+                                newTex++;
+                                texBytes += TextureBytes(t);
+                            }
+                        }
+                    }
+                    if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null && seenMeshes.Add(smr.sharedMesh.GetInstanceID()))
+                    {
+                        newMesh++;
+                        meshBytes += MeshBytes(smr.sharedMesh);
+                    }
+                }
+
+                root.GetComponentsInChildren(true, filters);
+                foreach (MeshFilter f in filters)
+                {
+                    Mesh mesh = f.sharedMesh;
+                    if (mesh != null && seenMeshes.Add(mesh.GetInstanceID()))
+                    {
+                        newMesh++;
+                        meshBytes += MeshBytes(mesh);
+                    }
+                }
+                root.GetComponentsInChildren(true, colliders);
+                foreach (MeshCollider c in colliders)
+                {
+                    Mesh mesh = c.sharedMesh;
+                    if (mesh != null && seenMeshes.Add(mesh.GetInstanceID()))
+                    {
+                        newMesh++;
+                        meshBytes += MeshBytes(mesh);
+                    }
+                }
+                root.GetComponentsInChildren(true, audio);
+                foreach (AudioSource a in audio)
+                {
+                    AudioClip clip = a.clip;
+                    if (clip != null && seenAudio.Add(clip.GetInstanceID()))
+                    {
+                        newAudio++;
+                        audioBytes += Bytes(clip, 0);
+                    }
+                }
+                if (first)
+                {
+                    root.GetComponentsInChildren(true, behaviours);
+                    foreach (MonoBehaviour mb in behaviours)
+                    {
+                        if (mb == null) continue; // missing script
+                        string type = mb.GetType().FullName;
+                        scriptCounts.TryGetValue(type, out int n);
+                        scriptCounts[type] = n + 1;
+                        scriptCount++;
+                    }
+                }
+            }
+            roots.Clear();
+            transforms.Clear();
+            renderers.Clear();
+            filters.Clear();
+            colliders.Clear();
+            audio.Clear();
+            behaviours.Clear();
+
+            s.Objects = objects;
+            s.Renderers = rendererCount;
+            s.Materials = sceneMats.Count;
+            s.NewTextures += newTex;
+            s.NewTextureBytes += texBytes;
+            s.NewMeshes += newMesh;
+            s.NewMeshBytes += meshBytes;
+            s.NewMaterials += newMat;
+            s.NewAudio += newAudio;
+            s.NewAudioBytes += audioBytes;
+            s.NewVariants += newVar;
+            if (first)
+            {
+                s.Scripts = scriptCount;
+                s.ScriptTypes = scriptCounts.Count;
+                WriteScripts(path);
+            }
+            Event("scan", path, 0, $"{objects} objects, {rendererCount} renderers, {sceneMats.Count} materials; new: {newTex} textures " +
+                $"{Mb(texBytes)}, {newMesh} meshes {Mb(meshBytes)}, {newMat} materials, {newVar} shader variants, {newAudio} audio {Mb(audioBytes)}", false);
+        }
+
+        private static string[] Sorted(string[] a)
+        {
+            if (a.Length > 1) Array.Sort(a, StringComparer.Ordinal);
+            return a;
+        }
+
+        private static long Bytes(UnityEngine.Object o, long estimate)
+        {
+            long n = 0;
+            try { n = Profiler.GetRuntimeMemorySizeLong(o); } catch { }
+            return n > 0 ? n : estimate;
+        }
+
+        private static long TextureBytes(Texture t)
+        {
+            long est = 0;
+            try
+            {
+                GraphicsFormat fmt = t.graphicsFormat;
+                int faces = t is Cubemap ? 6 : 1;
+                int mips = t is Texture2D t2 ? t2.mipmapCount : t is Cubemap c ? c.mipmapCount : 1;
+                int w = t.width, h = t.height;
+                for (int i = 0; i < mips; i++)
+                {
+                    est += GraphicsFormatUtility.ComputeMipmapSize(Math.Max(1, w >> i), Math.Max(1, h >> i), fmt) * (long)faces;
+                }
+            }
+            catch
+            {
+                est = (long)t.width * t.height * 4;
+            }
+            return Bytes(t, est);
+        }
+
+        private static long MeshBytes(Mesh m)
+        {
+            long est = 0;
+            try
+            {
+                int v = m.vertexCount;
+                for (int i = 0; i < m.vertexBufferCount; i++)
+                {
+                    est += (long)m.GetVertexBufferStride(i) * v;
+                }
+                int ib = m.indexFormat == UnityEngine.Rendering.IndexFormat.UInt16 ? 2 : 4;
+                for (int i = 0; i < m.subMeshCount; i++)
+                {
+                    est += (long)m.GetIndexCount(i) * ib;
+                }
+            }
+            catch
+            {
+            }
+            return Bytes(m, est);
+        }
+
+        private static void Rebaseline()
+        {
+            seenTextures.Clear();
+            seenMeshes.Clear();
+            seenMaterials.Clear();
+            seenAudio.Clear();
+            try
+            {
+                foreach (Texture t in Resources.FindObjectsOfTypeAll<Texture>()) seenTextures.Add(t.GetInstanceID());
+                foreach (Mesh m in Resources.FindObjectsOfTypeAll<Mesh>()) seenMeshes.Add(m.GetInstanceID());
+                foreach (Material m in Resources.FindObjectsOfTypeAll<Material>()) seenMaterials.Add(m.GetInstanceID());
+                foreach (AudioClip a in Resources.FindObjectsOfTypeAll<AudioClip>()) seenAudio.Add(a.GetInstanceID());
+            }
+            catch (Exception e)
+            {
+                Plugin.LogOnce("recorder.baseline", "Recorder: listing loaded assets failed: " + e);
+            }
+        }
+
+        // ---------------------------------------------------------------- files
+
+        private static SceneStats Stats(string path)
+        {
+            path = path ?? "";
+            if (!scenes.TryGetValue(path, out SceneStats s))
+            {
+                s = new SceneStats { Path = path, Kind = KindOf(path) };
+                scenes[path] = s;
+            }
+            return s;
+        }
+
+        internal static string KindOf(string path)
+        {
+            string n = System.IO.Path.GetFileNameWithoutExtension(path ?? "");
+            if (n.EndsWith("_Outdoor", StringComparison.OrdinalIgnoreCase)) return "house outside";
+            if (n.IndexOf("Furniture", StringComparison.OrdinalIgnoreCase) >= 0) return "furniture";
+            if (n.IndexOf("Indoor", StringComparison.OrdinalIgnoreCase) >= 0 || (path ?? "").IndexOf("/Indoor", StringComparison.OrdinalIgnoreCase) >= 0) return "inside";
+            if (n.EndsWith("_MN_Region", StringComparison.OrdinalIgnoreCase)) return "district (MN)";
+            if (n.EndsWith("_Region", StringComparison.OrdinalIgnoreCase) || n.EndsWith("_Regions", StringComparison.OrdinalIgnoreCase)) return "district";
+            if (n.EndsWith("_Addons", StringComparison.OrdinalIgnoreCase)) return "district addons";
+            if (n.EndsWith("_Diseased", StringComparison.OrdinalIgnoreCase)) return "district diseased";
+            if (n.EndsWith("_Plague_Zone", StringComparison.OrdinalIgnoreCase)) return "plague zone";
+            if (n.IndexOf("_Sound", StringComparison.OrdinalIgnoreCase) >= 0) return "sound";
+            if (n.IndexOf("Rock", StringComparison.OrdinalIgnoreCase) >= 0) return "rocks";
+            return "other";
+        }
+
+        private static void WriteSummary()
+        {
+            if (Folder == null) return;
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine("path,kind,loads,unloads,avg_request_to_loaded_s,max_request_to_loaded_s,first_load_frame_ms,max_load_frame_ms," +
+                              "avg_load_frame_extra_ms,avg_bind_ms,avg_bind_steps,max_bind_step_ms,max_unload_frame_ms,max_unload_call_ms," +
+                              "objects,renderers,materials,scripts,script_types,new_textures,new_texture_mb,new_meshes,new_mesh_mb," +
+                              "new_materials,new_shader_variants,new_audio,new_audio_mb,recorder_scan_ms");
+                var list = new List<SceneStats>(scenes.Values);
+                list.Sort((a, c) => c.LoadFrameMax.CompareTo(a.LoadFrameMax));
+                foreach (SceneStats s in list)
+                {
+                    int lat = Math.Max(1, s.Loads);
+                    sb.Append(Csv(s.Path)).Append(',').Append(s.Kind).Append(',').Append(s.Loads).Append(',').Append(s.Unloads).Append(',')
+                        .Append(F(s.LatencySum / lat, "0.000")).Append(',').Append(F(s.LatencyMax, "0.000")).Append(',')
+                        .Append(F(Math.Max(0, s.LoadFrameFirst))).Append(',').Append(F(s.LoadFrameMax)).Append(',')
+                        .Append(F(s.LoadExtraSum / lat)).Append(',')
+                        .Append(F(s.BindsDone > 0 ? s.BindSum / s.BindsDone : 0)).Append(',')
+                        .Append(F(s.BindsDone > 0 ? (double)s.BindFramesSum / s.BindsDone : 0, "0.0")).Append(',')
+                        .Append(F(s.BindMaxFrame)).Append(',').Append(F(s.UnloadFrameMax)).Append(',').Append(F(s.UnloadCallMax)).Append(',')
+                        .Append(s.Objects).Append(',').Append(s.Renderers).Append(',').Append(s.Materials).Append(',')
+                        .Append(s.Scripts).Append(',').Append(s.ScriptTypes).Append(',')
+                        .Append(s.NewTextures).Append(',').Append(F(s.NewTextureBytes / 1048576.0)).Append(',')
+                        .Append(s.NewMeshes).Append(',').Append(F(s.NewMeshBytes / 1048576.0)).Append(',')
+                        .Append(s.NewMaterials).Append(',').Append(s.NewVariants).Append(',')
+                        .Append(s.NewAudio).Append(',').Append(F(s.NewAudioBytes / 1048576.0)).Append(',')
+                        .Append(F(s.ScanMs)).AppendLine();
+                }
+                File.WriteAllText(Path.Combine(Folder, "scenes.csv"), sb.ToString(), new UTF8Encoding(false));
+
+                var pb = new StringBuilder("path,requests\n");
+                var plist = new List<KeyValuePair<string, int>>(prefabRequests);
+                plist.Sort((a, c) => c.Value.CompareTo(a.Value));
+                foreach (var kv in plist)
+                {
+                    pb.Append(Csv(kv.Key)).Append(',').Append(kv.Value).Append('\n');
+                }
+                File.WriteAllText(Path.Combine(Folder, "resources.csv"), pb.ToString(), new UTF8Encoding(false));
+            }
+            catch (Exception e)
+            {
+                Plugin.LogOnce("recorder.summary", "Recorder: writing scenes.csv failed: " + e);
+            }
+        }
+
+        private static void WriteScripts(string path)
+        {
+            try
+            {
+                string file = Path.Combine(Folder, "scripts.csv");
+                var sb = new StringBuilder();
+                if (!File.Exists(file))
+                {
+                    sb.Append("scene,kind,script,count\n");
+                }
+                string kind = KindOf(path);
+                foreach (var kv in scriptCounts)
+                {
+                    sb.Append(Csv(path)).Append(',').Append(kind).Append(',').Append(Csv(kv.Key)).Append(',').Append(kv.Value).Append('\n');
+                }
+                File.AppendAllText(file, sb.ToString(), new UTF8Encoding(false));
+            }
+            catch (Exception e)
+            {
+                Plugin.LogOnce("recorder.scripts", "Recorder: writing scripts.csv failed: " + e);
+            }
+        }
+
+        private static void Event(string kind, string name, double ms, string info, bool withPosition)
+        {
+            if (eventsOut == null) return;
+            try
+            {
+                string pos = ",,";
+                if (withPosition)
+                {
+                    Camera cam = DistanceTweaks.GameCam ?? Camera.main;
+                    if (cam != null)
+                    {
+                        Vector3 p = cam.transform.position;
+                        pos = F(p.x, "0.0") + "," + F(p.y, "0.0") + "," + F(p.z, "0.0");
+                    }
+                }
+                eventsOut.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff", Inv) + "," + F(Time.realtimeSinceStartup - StartedAt, "0.000") + "," +
+                                    Time.frameCount + "," + GameTime() + "," + kind + "," + Csv(name) + "," + F(ms) + "," + Csv(info) + "," + pos);
+            }
+            catch (Exception e)
+            {
+                Plugin.LogOnce("recorder.event", "Recorder: " + e);
+            }
+        }
+
+        private static string GameTime()
+        {
+            try
+            {
+                TimeService ts = ServiceLocator.GetService<TimeService>();
+                if (ts == null) return "";
+                TimeSpan t = ts.GameTime;
+                return $"day {(int)t.TotalDays} {t.Hours:00}:{t.Minutes:00}";
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        private static void Note(Bucket b, string text)
+        {
+            if (b.Notes.Length > 600) return;
+            if (b.Notes.Length > 0) b.Notes.Append("; ");
+            b.Notes.Append(text);
+        }
+
+        private static string Short(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "?";
+            int i = path.LastIndexOf('/');
+            return i >= 0 ? path.Substring(i + 1) : path;
+        }
+
+        private static string F(double v, string format = "0.00") => v.ToString(format, Inv);
+
+        private static string Mb(long bytes) => (bytes / 1048576.0).ToString("0.0", Inv) + " MB";
+
+        private static string Csv(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            if (s.IndexOfAny(new[] { ',', '"', '\n', '\r' }) < 0) return s;
+            return "\"" + s.Replace("\"", "\"\"").Replace('\n', ' ').Replace('\r', ' ') + "\"";
+        }
+    }
+
+    /// <summary>Hooks installed only while recording.</summary>
+    internal static class RecorderPatches
+    {
+        private static readonly double TickMs = 1000.0 / Stopwatch.Frequency;
+
+        // --- the game's loader: everything it does in a frame (requests, unloads, binding)
+        [HarmonyPatch(typeof(AssetLoader), nameof(AssetLoader.ComputeUpdate))]
+        internal static class LoaderUpdate
+        {
+            private static void Prefix(out long __state) => __state = Stopwatch.GetTimestamp();
+            private static void Postfix(long __state) => SceneRecorder.OnLoaderUpdate((Stopwatch.GetTimestamp() - __state) * TickMs);
+        }
+
+        // --- a scene requested
+        [HarmonyPatch(typeof(AssetDatabaseBuild), nameof(AssetDatabaseBuild.LoadSceneAsync))]
+        internal static class SceneRequest
+        {
+            private static void Prefix(out long __state) => __state = Stopwatch.GetTimestamp();
+            private static void Postfix(string path, long __state) => SceneRecorder.OnSceneRequested(path, (Stopwatch.GetTimestamp() - __state) * TickMs);
+        }
+
+        // --- a scene unloaded by the game's loader (SceneAsset.Update calls SceneManager.UnloadSceneAsync)
+        [HarmonyPatch(typeof(SceneAsset), nameof(SceneAsset.Update))]
+        internal static class SceneAssetUpdate
+        {
+            private struct State
+            {
+                public string Path;
+                public long Ts;
+            }
+
+            private static void Prefix(SceneAsset __instance, out State __state)
+            {
+                __state = default;
+                if (__instance.IsDisposed && __instance.IsLoaded && __instance.Scene.IsValid())
+                {
+                    __state.Path = __instance.Scene.path;
+                    __state.Ts = Stopwatch.GetTimestamp();
+                }
+            }
+
+            private static void Postfix(SceneAsset __instance, State __state)
+            {
+                if (__state.Path != null && !__instance.Scene.IsValid())
+                {
+                    SceneRecorder.OnUnloadRequested(__state.Path, (Stopwatch.GetTimestamp() - __state.Ts) * TickMs);
+                }
+            }
+        }
+
+        // --- binding the game's entities to the objects of a loaded scene, one step per MoveNext
+        [HarmonyPatch]
+        internal static class Bind
+        {
+            private static FieldInfo thisField;
+
+            private static MethodBase TargetMethod()
+            {
+                MethodInfo onLoad = AccessTools.Method(typeof(StaticModelComponent), "OnLoad");
+                MethodInfo moveNext = AccessTools.EnumeratorMoveNext(onLoad);
+                thisField = moveNext != null ? AccessTools.Field(moveNext.DeclaringType, "<>4__this") : null;
+                return moveNext;
+            }
+
+            private static void Prefix(out long __state) => __state = Stopwatch.GetTimestamp();
+
+            private static void Postfix(object __instance, bool __result, long __state)
+            {
+                double ms = (Stopwatch.GetTimestamp() - __state) * TickMs;
+                string path = null;
+                try
+                {
+                    var owner = thisField?.GetValue(__instance) as StaticModelComponent;
+                    SceneAsset asset = owner?.SceneAsset;
+                    if (asset != null && asset.IsValid)
+                    {
+                        path = asset.Path;
+                    }
+                }
+                catch
+                {
+                }
+                SceneRecorder.OnBindStep(path, ms, !__result);
+            }
+        }
+
+        // --- resources (prefabs, sounds, blueprints) through the virtual ResourcesAPI: Resources.Load/LoadAsync are tiny
+        // wrappers that the JIT may inline into the game's code, the virtual calls behind them cannot be.
+        [HarmonyPatch(typeof(ResourcesAPI), "LoadAsync", typeof(string), typeof(Type))]
+        internal static class ResourceAsync
+        {
+            private static void Postfix(string path) => SceneRecorder.OnResourceAsync(path);
+        }
+
+        [HarmonyPatch(typeof(ResourcesAPI), "Load", typeof(string), typeof(Type))]
+        internal static class ResourceSync
+        {
+            private static void Prefix(out long __state) => __state = Stopwatch.GetTimestamp();
+            private static void Postfix(string path, long __state) => SceneRecorder.OnSyncLoad(path, (Stopwatch.GetTimestamp() - __state) * TickMs);
+        }
+
+        // --- street NPCs and props: DynamicModelComponent.OnLoad instantiates the loaded prefab (one MoveNext)
+        [HarmonyPatch]
+        internal static class Spawn
+        {
+            private static FieldInfo thisField, assetField, pathField;
+
+            private static MethodBase TargetMethod()
+            {
+                MethodInfo onLoad = AccessTools.Method(typeof(DynamicModelComponent), "OnLoad");
+                MethodInfo moveNext = AccessTools.EnumeratorMoveNext(onLoad);
+                thisField = moveNext != null ? AccessTools.Field(moveNext.DeclaringType, "<>4__this") : null;
+                assetField = AccessTools.Field(typeof(DynamicModelComponent), "prefabAsset");
+                pathField = AccessTools.Field(typeof(PrefabAsset), "path");
+                return moveNext;
+            }
+
+            private static void Prefix(out long __state) => __state = Stopwatch.GetTimestamp();
+
+            private static void Postfix(object __instance, long __state)
+            {
+                double ms = (Stopwatch.GetTimestamp() - __state) * TickMs;
+                string name = "?";
+                try
+                {
+                    object owner = thisField?.GetValue(__instance);
+                    object asset = owner != null ? assetField?.GetValue(owner) : null;
+                    if (asset != null && pathField?.GetValue(asset) is string p)
+                    {
+                        name = p;
+                    }
+                }
+                catch
+                {
+                }
+                SceneRecorder.OnInstantiate(name, ms);
+            }
+        }
+    }
+}

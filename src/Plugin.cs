@@ -73,6 +73,7 @@ namespace Pathologic2WorldTuner
             LoadingTweaks.BindConfig(Config);
             PlagueTweaks.BindConfig(Config);
             ScreenFx.BindConfig(Config);
+            SceneRecorder.BindConfig(Config);
 
             // Sliders change values often, so the file is written on mouse release, not on every change.
             Config.SaveOnConfigSet = false;
@@ -96,8 +97,17 @@ namespace Pathologic2WorldTuner
             }
             LandingPush.Refresh();
 
-            SceneManager.sceneLoaded += (scene, mode) => { MemoryTweaks.ScenesLoaded++; DistanceTweaks.OnSceneLoaded(scene); };
-            SceneManager.sceneUnloaded += scene => MemoryTweaks.ScenesUnloaded++;
+            SceneManager.sceneLoaded += (scene, mode) =>
+            {
+                MemoryTweaks.ScenesLoaded++;
+                if (SceneRecorder.Recording) SceneRecorder.OnSceneLoaded(scene);
+                DistanceTweaks.OnSceneLoaded(scene);
+            };
+            SceneManager.sceneUnloaded += scene =>
+            {
+                MemoryTweaks.ScenesUnloaded++;
+                if (SceneRecorder.Recording) SceneRecorder.OnSceneUnloaded(scene);
+            };
 
             // OnGUI costs every frame while it exists, so it lives on a component that is enabled only when something is shown.
             gui = gameObject.AddComponent<GuiHost>();
@@ -106,6 +116,7 @@ namespace Pathologic2WorldTuner
             meter.enabled = false;
             monitor = gameObject.AddComponent<HitchMonitor>();
             monitor.enabled = false;
+            SceneRecorder.Attach(gameObject); // enabled only while recording
 
             Log.LogInfo($"{Name} {Version}: MenuKey={MenuKey.Value}, Fog.Mode={FogTweaks.Mode.Value}");
             if (MenuOpenOnStart.Value)
@@ -147,6 +158,10 @@ namespace Pathologic2WorldTuner
             if (IsPressed(FreeCamera.Key.Value))
             {
                 FreeCamera.Toggle();
+            }
+            if (IsPressed(SceneRecorder.Key.Value))
+            {
+                SceneRecorder.Toggle();
             }
             if (menuWasOpen || Menu.IsOpen)
             {
