@@ -32,13 +32,13 @@ namespace Pathologic2WorldTuner
     [DefaultExecutionOrder(-31999)]
     internal sealed class SceneRecorder : MonoBehaviour
     {
-        internal static ConfigEntry<bool> ScanAssets;
+        internal static ConfigEntry<bool> ScanAssets, PhaseTiming;
         internal static ConfigEntry<KeyboardShortcut> Key;
 
         internal static bool Recording { get; private set; }
         internal static string Folder { get; private set; }
         internal static float StartedAt;
-        internal static int LoadsSeen, UnloadsSeen, HitchesSeen;
+        internal static int LoadsSeen, UnloadsSeen, HitchesSeen, SpikesSeen;
         internal static string LastError;
 
         private static SceneRecorder instance;
@@ -136,6 +136,106 @@ namespace Pathologic2WorldTuner
                 "While recording, list each loaded scene's objects, scripts, textures, meshes, materials and shader variants " +
                 "(a few frames after the scene appears; the time it takes is written in its own column).");
             Key = cfg.Bind("Recorder", "Key", KeyboardShortcut.Empty, "Key to start and stop recording without the window (none by default).");
+            PhaseTiming = cfg.Bind("Recorder", "FramePhases", true,
+                "While recording, split every frame into the engine's steps (physics, scripts, animation, rendering, asset " +
+                "loading...) and name the steps that made each long frame long (phases.csv, the spike column of frames.csv).");
+        }
+
+        // ---------------------------------------------------------------- frame phases
+        // Columns of frames.csv: a group is the sum of its segments (by top-level system or by name).
+        private static readonly string[] GroupColumns =
+        {
+            "wait_ms", "early_ms", "preload_ms", "fixed_ms", "physics_ms", "update_ms", "scripts_ms", "coroutines_ms",
+            "prelate_ms", "animation_ms", "late_scripts_ms", "postlate_ms", "render_ms", "present_ms", "other_ms"
+        };
+
+        private static int[][] groups; // segment indices per column
+        private static double[] ema = new double[0]; // typical time of each segment, from frames that are not spikes
+        private static double[] spikeExcess = new double[0], segSum = new double[0], segMax = new double[0];
+        private static int[] spikeMain = new int[0], spikeInvolved = new int[0];
+        private static long phaseFrames;
+        private static readonly List<int> order = new List<int>();
+
+        private static void PreparePhases()
+        {
+            int n = FramePhases.Count + FramePhases.Extra;
+            ema = new double[n];
+            spikeExcess = new double[n];
+            segSum = new double[n];
+            segMax = new double[n];
+            spikeMain = new int[n];
+            spikeInvolved = new int[n];
+            phaseFrames = 0;
+            groups = new int[GroupColumns.Length][];
+            groups[0] = Seg("TimeUpdate.WaitForLastPresentationAndUpdateTime");
+            groups[1] = Top("EarlyUpdate");
+            groups[2] = Seg("EarlyUpdate.UpdatePreloading");
+            groups[3] = Top("FixedUpdate");
+            groups[4] = Seg("FixedUpdate.PhysicsFixedUpdate");
+            groups[5] = Top("Update"); // without the recorder's own listing (separate slot)
+            groups[6] = Seg("Update.ScriptRunBehaviourUpdate");
+            groups[7] = Seg("Update.ScriptRunDelayedDynamicFrameRate");
+            groups[8] = Top("PreLateUpdate");
+            groups[9] = Seg("PreLateUpdate.DirectorUpdateAnimationBegin", "PreLateUpdate.DirectorUpdateAnimationEnd");
+            groups[10] = Seg("PreLateUpdate.ScriptRunBehaviourLateUpdate");
+            groups[11] = Top("PostLateUpdate");
+            groups[12] = Seg("PostLateUpdate.FinishFrameRendering");
+            groups[13] = Seg("PostLateUpdate.PresentAfterDraw");
+            var other = new List<int>();
+            for (int i = 0; i < FramePhases.Count; i++)
+            {
+                string p = FramePhases.Phase[i];
+                if (p != "EarlyUpdate" && p != "FixedUpdate" && p != "Update" && p != "PreLateUpdate" && p != "PostLateUpdate" &&
+                    FramePhases.Names[i] != "TimeUpdate.WaitForLastPresentationAndUpdateTime")
+                {
+                    other.Add(i);
+                }
+            }
+            groups[14] = other.ToArray();
+        }
+
+        private static int[] Seg(params string[] names)
+        {
+            var l = new List<int>();
+            foreach (string n in names)
+            {
+                int i = FramePhases.Find(n);
+                if (i >= 0) l.Add(i);
+            }
+            return l.ToArray();
+        }
+
+        private static int[] Top(string phase)
+        {
+            var l = new List<int>();
+            for (int i = 0; i < FramePhases.Count; i++)
+            {
+                if (FramePhases.Phase[i] == phase) l.Add(i);
+            }
+            return l.ToArray();
+        }
+
+        /// <summary>From the player loop marker at the start of a frame: the frame that has just ended.</summary>
+        private static void OnLoopFrame(double[] seg, int fixedSteps, double total, int frame)
+        {
+            if (!Recording) return;
+            Bucket b = cur.Frame == frame ? cur : prev.Frame == frame ? prev : null;
+            if (b != null)
+            {
+                // The recorder lists scene assets inside its own Update: move that time out of the game's script update.
+                int scripts = groups[6].Length > 0 ? groups[6][0] : -1;
+                if (scripts >= 0 && b.ScanMs > 0)
+                {
+                    double moved = Math.Min(seg[scripts], b.ScanMs);
+                    seg[scripts] -= moved;
+                    seg[FramePhases.ScanSlot] += moved;
+                }
+            }
+            CloseFrame(frame, (float)total, b, seg, fixedSteps);
+            if (b != null)
+            {
+                b.Frame = -2; // closed: events that still arrive with this frame number start a new (unwritten) bucket
+            }
         }
 
         internal static void Attach(GameObject host)
@@ -169,8 +269,9 @@ namespace Pathologic2WorldTuner
                 Directory.CreateDirectory(Folder);
                 framesOut = new StreamWriter(Path.Combine(Folder, "frames.csv"), false, new UTF8Encoding(false), 1 << 16);
                 eventsOut = new StreamWriter(Path.Combine(Folder, "events.csv"), false, new UTF8Encoding(false), 1 << 16);
-                framesOut.WriteLine("frame,clock,t_s,frame_ms,loader_ms,bind_ms,sync_load_ms,spawn_ms,recorder_scan_ms," +
-                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,gc,cleanup,notes");
+                framesOut.WriteLine("frame,clock,t_s,frame_ms," + string.Join(",", GroupColumns) + ",fixed_steps," +
+                                    "loader_ms,bind_ms,sync_load_ms,spawn_ms,recorder_scan_ms," +
+                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,gc,cleanup,spike,notes");
                 eventsOut.WriteLine("clock,t_s,frame,game_time,kind,name,ms,info,x,y,z");
             }
             catch (Exception e)
@@ -185,9 +286,21 @@ namespace Pathologic2WorldTuner
             prefabRequests.Clear();
             scanQueue.Clear();
             seenVariants.Clear();
-            LoadsSeen = UnloadsSeen = HitchesSeen = 0;
+            LoadsSeen = UnloadsSeen = HitchesSeen = SpikesSeen = 0;
             recentCount = recentPos = 0;
             Rebaseline();
+
+            string phases = "off";
+            if (PhaseTiming.Value && FramePhases.Install())
+            {
+                PreparePhases();
+                FramePhases.FrameDone = OnLoopFrame;
+                phases = $"{FramePhases.Count} markers";
+            }
+            else
+            {
+                groups = null;
+            }
 
             // PatchAll(type) handles only that class, not its nested ones: every hook class is patched on its own, so one
             // failure (a game update) loses only its part of the data.
@@ -218,7 +331,7 @@ namespace Pathologic2WorldTuner
             cur.Reset(Time.frameCount);
             prev.Reset(-1);
             instance.enabled = true;
-            Event("start", Application.version, 0, $"scan assets: {ScanAssets.Value}; baseline: {seenTextures.Count} textures, " +
+            Event("start", Application.version, 0, $"scan assets: {ScanAssets.Value}; frame phases: {phases}; baseline: {seenTextures.Count} textures, " +
                 $"{seenMeshes.Count} meshes, {seenMaterials.Count} materials, {seenAudio.Count} audio clips in memory", true);
             Plugin.ShowMessage("Recording loads: " + Folder);
         }
@@ -230,6 +343,8 @@ namespace Pathologic2WorldTuner
                 return;
             }
             Recording = false;
+            FramePhases.FrameDone = null;
+            FramePhases.Uninstall();
             if (instance != null)
             {
                 instance.enabled = false;
@@ -242,7 +357,7 @@ namespace Pathologic2WorldTuner
             {
                 Plugin.Log.LogError("Recorder: unpatching failed: " + e);
             }
-            Event("stop", "", 0, $"{LoadsSeen} scenes loaded, {UnloadsSeen} unloaded, {HitchesSeen} hitches", false);
+            Event("stop", "", 0, $"{LoadsSeen} scenes loaded, {UnloadsSeen} unloaded, {SpikesSeen} spikes, {HitchesSeen} hitches", false);
             WriteSummary();
             CloseFiles();
             scanQueue.Clear();
@@ -274,13 +389,16 @@ namespace Pathologic2WorldTuner
             int frame = Time.frameCount;
 
             Bucket b = B; // rolls the buckets: prev is now the frame that has just ended (if anything happened in it)
-            try
+            if (!FramePhases.Active) // otherwise frames are closed by the player loop marker at the start of the next frame
             {
-                CloseFrame(frame - 1, ms, prev.Frame == frame - 1 ? prev : null);
-            }
-            catch (Exception e)
-            {
-                Plugin.LogOnce("recorder.frame", "Recorder: " + e);
+                try
+                {
+                    CloseFrame(frame - 1, ms, prev.Frame == frame - 1 ? prev : null, null, 0);
+                }
+                catch (Exception e)
+                {
+                    Plugin.LogOnce("recorder.frame", "Recorder: " + e);
+                }
             }
 
             if (rebaselinePending && frame >= rebaselineAtFrame && !MemoryTweaks.CleanupRunning)
@@ -326,7 +444,7 @@ namespace Pathologic2WorldTuner
             }
         }
 
-        private static void CloseFrame(int frame, float ms, Bucket b)
+        private static void CloseFrame(int frame, float ms, Bucket b, double[] seg, int fixedSteps)
         {
             int gc = GC.CollectionCount(0);
             int gcDelta = gc - lastGc;
@@ -346,12 +464,28 @@ namespace Pathologic2WorldTuner
             float baseline = Median();
             Push(ms);
 
+            // A spike: clearly longer than the frames around it (the rule used for the first recording), or over the hitch threshold.
+            bool hitch = ms >= HitchMonitor.ThresholdMs.Value && frame > 1;
+            bool spike = recentCount > 20 && (ms >= Math.Max(2f * baseline, baseline + 8f) || hitch);
+            string breakdown = seg != null ? Phases(seg, spike) : "";
+
             if (framesOut != null)
             {
                 StringBuilder sb = Line;
                 sb.Length = 0;
                 sb.Append(frame).Append(',').Append(DateTime.Now.ToString("HH:mm:ss.fff", Inv)).Append(',')
                     .Append(F(Time.realtimeSinceStartup - StartedAt, "0.000")).Append(',').Append(F(ms, "0.00")).Append(',');
+                for (int g = 0; g < GroupColumns.Length; g++)
+                {
+                    if (seg != null && groups != null)
+                    {
+                        double v = 0;
+                        foreach (int i in groups[g]) v += seg[i];
+                        sb.Append(F(v));
+                    }
+                    sb.Append(',');
+                }
+                sb.Append(seg != null ? fixedSteps.ToString(Inv) : "").Append(',');
                 if (b != null)
                 {
                     sb.Append(F(b.LoaderMs)).Append(',').Append(F(b.BindMs)).Append(',').Append(F(b.SyncLoadMs)).Append(',')
@@ -364,6 +498,7 @@ namespace Pathologic2WorldTuner
                     sb.Append("0,0,0,0,0,0,0,0,0,0,0,");
                 }
                 sb.Append(gcDelta).Append(',').Append(cleanupFrame ? 1 : 0).Append(',');
+                sb.Append(Csv(breakdown)).Append(',');
                 if (b != null && b.Notes.Length > 0)
                 {
                     sb.Append(Csv(b.Notes.ToString()));
@@ -390,16 +525,72 @@ namespace Pathologic2WorldTuner
                 }
             }
 
-            if (ms >= HitchMonitor.ThresholdMs.Value && frame > 1)
+            if (hitch)
             {
                 HitchesSeen++;
+            }
+            if (spike)
+            {
+                SpikesSeen++;
                 string what = b == null ? "nothing hooked ran"
                     : FormattableString.Invariant($"loader {b.LoaderMs:0.0} ms (binding {b.BindMs:0.0}), sync loads {b.SyncLoadMs:0.0} ms, ") +
                       FormattableString.Invariant($"spawns {b.InstantiateMs:0.0} ms, recorder scan {b.ScanMs:0.0} ms; scenes loaded {b.Loaded}, unloaded {b.Unloaded}");
                 if (gcDelta > 0) what += $"; garbage collection x{gcDelta}";
                 if (cleanupFrame) what += "; game memory cleanup";
-                Event("hitch", "", ms, what + FormattableString.Invariant($"; typical frame {baseline:0.0} ms"), false);
+                if (seg != null) what += $"; fixed steps {fixedSteps}";
+                if (breakdown.Length > 0) what += "; longer than usual: " + breakdown;
+                Event(hitch ? "hitch" : "spike", "", ms, what + FormattableString.Invariant($"; typical frame {baseline:0.0} ms"), true);
             }
+        }
+
+        /// <summary>
+        /// Per-segment statistics; for a spike, the segments that took longer than usual (time over their typical time,
+        /// then the time itself), the largest first. Typical = moving average over frames that are not spikes.
+        /// </summary>
+        private static string Phases(double[] seg, bool spike)
+        {
+            int n = seg.Length;
+            phaseFrames++;
+            bool first = phaseFrames == 1;
+            for (int i = 0; i < n; i++)
+            {
+                segSum[i] += seg[i];
+                if (seg[i] > segMax[i]) segMax[i] = seg[i];
+            }
+            if (!spike || first)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    ema[i] = first ? seg[i] : ema[i] * 0.97 + seg[i] * 0.03;
+                }
+                return "";
+            }
+            order.Clear();
+            int main = -1;
+            double best = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double ex = seg[i] - ema[i];
+                if (ex <= 0) continue;
+                spikeExcess[i] += ex;
+                if (ex >= 2.0) spikeInvolved[i]++;
+                if (ex > best)
+                {
+                    best = ex;
+                    main = i;
+                }
+                if (ex >= 0.5) order.Add(i);
+            }
+            if (main >= 0) spikeMain[main]++;
+            order.Sort((a, c) => (seg[c] - ema[c]).CompareTo(seg[a] - ema[a]));
+            var sb = new StringBuilder();
+            for (int k = 0; k < order.Count && k < 6; k++)
+            {
+                int i = order[k];
+                if (sb.Length > 0) sb.Append("; ");
+                sb.Append(FramePhases.Names[i]).Append(" +").Append(F(seg[i] - ema[i], "0.0")).Append(" (").Append(F(seg[i], "0.0")).Append(')');
+            }
+            return sb.ToString();
         }
 
         private static readonly StringBuilder Line = new StringBuilder(256);
@@ -838,6 +1029,26 @@ namespace Pathologic2WorldTuner
                     pb.Append(Csv(kv.Key)).Append(',').Append(kv.Value).Append('\n');
                 }
                 File.WriteAllText(Path.Combine(Folder, "resources.csv"), pb.ToString(), new UTF8Encoding(false));
+
+                if (groups != null && phaseFrames > 0)
+                {
+                    // One line per engine step, the ones that made spikes longest first.
+                    var hb = new StringBuilder("step,phase,avg_ms,max_ms,spike_excess_total_ms,spikes_main_cause,spikes_over_2ms,share_of_all_spike_excess\n");
+                    int n = FramePhases.Count + FramePhases.Extra;
+                    double all = 0;
+                    for (int i = 0; i < n; i++) all += spikeExcess[i];
+                    var idx = new List<int>();
+                    for (int i = 0; i < n; i++) idx.Add(i);
+                    idx.Sort((a, c) => spikeExcess[c].CompareTo(spikeExcess[a]) != 0 ? spikeExcess[c].CompareTo(spikeExcess[a]) : segSum[c].CompareTo(segSum[a]));
+                    foreach (int i in idx)
+                    {
+                        hb.Append(Csv(FramePhases.Names[i])).Append(',').Append(FramePhases.Phase[i]).Append(',')
+                            .Append(F(segSum[i] / phaseFrames, "0.000")).Append(',').Append(F(segMax[i])).Append(',')
+                            .Append(F(spikeExcess[i], "0.0")).Append(',').Append(spikeMain[i]).Append(',').Append(spikeInvolved[i]).Append(',')
+                            .Append(F(all > 0 ? spikeExcess[i] / all * 100 : 0, "0.0")).Append('\n');
+                    }
+                    File.WriteAllText(Path.Combine(Folder, "phases.csv"), hb.ToString(), new UTF8Encoding(false));
+                }
             }
             catch (Exception e)
             {

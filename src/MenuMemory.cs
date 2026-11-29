@@ -56,6 +56,7 @@ namespace Pathologic2WorldTuner
             }
             GUI.enabled = !SceneRecorder.Recording;
             PlainToggle(SceneRecorder.ScanAssets, " List the assets of each loaded scene");
+            PlainToggle(SceneRecorder.PhaseTiming, " Split frames into engine steps");
             GUI.enabled = true;
             GUILayout.FlexibleSpace();
             if (SceneRecorder.Folder != null && GUILayout.Button("Open folder", GUILayout.Width(110)))
@@ -78,7 +79,8 @@ namespace Pathologic2WorldTuner
             {
                 float t = Time.realtimeSinceStartup - SceneRecorder.StartedAt;
                 GUILayout.Label($"Recording for {(int)(t / 60)}:{(int)(t % 60):00}: {SceneRecorder.LoadsSeen} scenes loaded, " +
-                                $"{SceneRecorder.UnloadsSeen} unloaded, {SceneRecorder.HitchesSeen} frames over {HitchMonitor.ThresholdMs.Value:0} ms", valueStyle);
+                                $"{SceneRecorder.UnloadsSeen} unloaded, {SceneRecorder.SpikesSeen} spikes, " +
+                                $"{SceneRecorder.HitchesSeen} frames over {HitchMonitor.ThresholdMs.Value:0} ms", valueStyle);
             }
             if (SceneRecorder.Folder != null)
             {
@@ -87,6 +89,9 @@ namespace Pathologic2WorldTuner
             GUILayout.Label("Start, close the window and walk or run across the town; stop when done. Every frame is written with what the " +
                             "game's loader, scene binding, resource loads and prefab spawns took in it, plus every scene request, load and " +
                             "unload with your position and the game day. scenes.csv sums it up per scene (written every 30 s and on stop). " +
+                            "Engine steps: each frame is split into physics, scripts, animation, rendering, asset loading and the " +
+                            "rest; for every spike (a frame twice as long as usual and 8+ ms longer) the steps that took longer than " +
+                            "usual are named, and phases.csv sums them up. " +
                             "The hooks exist only while recording. Listing assets costs a few ms a few frames after each scene appears; " +
                             "that time has its own column and is not counted as the game's." +
                             (SceneRecorder.Key.Value.MainKey != KeyCode.None ? $" Key: {SceneRecorder.Key.Value}." : ""), hintStyle);
