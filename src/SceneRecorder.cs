@@ -104,10 +104,18 @@ namespace Pathologic2WorldTuner
             public readonly List<string> LoadedPaths = new List<string>();
             public readonly List<string> UnloadedPaths = new List<string>();
             public readonly StringBuilder Notes = new StringBuilder();
+            // Scene components waking up or going away (Awake/OnEnable/Start/OnDisable/OnDestroy), by hooked method index.
+            public readonly List<int> WakeIdx = new List<int>();
+            public double[] WakeMsBy = new double[0];
+            public int[] WakeCallsBy = new int[0];
+            public double WakeMs;
 
             public void Reset(int frame)
             {
                 Frame = frame;
+                foreach (int i in WakeIdx) { WakeMsBy[i] = 0; WakeCallsBy[i] = 0; }
+                WakeIdx.Clear();
+                WakeMs = 0;
                 LoaderMs = BindMs = SyncLoadMs = InstantiateMs = ScanMs = RequestMs = UnloadCallMs = 0;
                 Loaded = Unloaded = Requests = PrefabRequests = SyncLoads = Instantiates = SoundOn = SoundOff = StreamOn = StreamOff = 0;
                 LoadedPaths.Clear();
@@ -324,7 +332,7 @@ namespace Pathologic2WorldTuner
                 eventsOut = new StreamWriter(Path.Combine(Folder, "events.csv"), false, new UTF8Encoding(false), 1 << 16);
                 framesOut.WriteLine("frame,clock,t_s,frame_ms," + string.Join(",", GroupColumns) + ",fixed_steps," +
                                     "loader_ms,bind_ms,sync_load_ms,spawn_ms,recorder_scan_ms," +
-                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,sound_on,sound_off,stream_on,stream_off,gc,cleanup,window,window_change,spike,notes");
+                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,sound_on,sound_off,stream_on,stream_off,components_ms,gc,cleanup,window,window_change,spike,notes");
                 eventsOut.WriteLine("clock,t_s,frame,game_time,kind,name,ms,info,x,y,z");
             }
             catch (Exception e)
@@ -548,11 +556,12 @@ namespace Pathologic2WorldTuner
                         .Append(F(b.InstantiateMs)).Append(',').Append(F(b.ScanMs)).Append(',')
                         .Append(b.Requests).Append(',').Append(b.Loaded).Append(',').Append(b.Unloaded).Append(',')
                         .Append(b.PrefabRequests).Append(',').Append(b.SyncLoads).Append(',').Append(b.Instantiates).Append(',')
-                        .Append(b.SoundOn).Append(',').Append(b.SoundOff).Append(',').Append(b.StreamOn).Append(',').Append(b.StreamOff).Append(',');
+                        .Append(b.SoundOn).Append(',').Append(b.SoundOff).Append(',').Append(b.StreamOn).Append(',').Append(b.StreamOff).Append(',')
+                        .Append(F(b.WakeMs)).Append(',');
                 }
                 else
                 {
-                    sb.Append("0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,");
+                    sb.Append("0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,");
                 }
                 sb.Append(gcDelta).Append(',').Append(cleanupFrame ? 1 : 0).Append(',')
                     .Append(Csv(window)).Append(',').Append(uiFrame ? 1 : 0).Append(',');
@@ -563,6 +572,9 @@ namespace Pathologic2WorldTuner
                 }
                 framesOut.WriteLine(sb.ToString());
             }
+
+            string components = b != null && b.WakeIdx.Count > 0 ? WakeFrame(b, spike && !uiFrame) : "";
+            RecorderPatches.WakeHooks.ResetDepth();
 
             if (b != null)
             {
@@ -599,6 +611,7 @@ namespace Pathologic2WorldTuner
                 if (seg != null) what += $"; fixed steps {fixedSteps}";
                 if (uiFrame) what += "; window opened or closed: " + window;
                 if (breakdown.Length > 0) what += "; longer than usual: " + breakdown;
+                if (components.Length > 0) what += "; scene components: " + components;
                 Event(hitch ? "hitch" : "spike", "", ms, what + FormattableString.Invariant($"; typical frame {baseline:0.0} ms"), true);
                 if (seg != null && audioSeg >= 0 && seg[audioSeg] - ema[audioSeg] >= 2.0)
                 {
@@ -863,6 +876,70 @@ namespace Pathologic2WorldTuner
                 Note(b, "sync " + Short(path) + " " + F(ms, "0.0") + "ms");
                 Event("sync-load", path, ms, "Resources.Load (blocks the frame)", false);
             }
+        }
+
+        // ---------------------------------------------------------------- scene components waking up
+        // A district scene appearing costs 14 ms in EarlyUpdate.UpdatePreloading (second walk): Unity creates 1800-3100 objects
+        // and runs Awake/OnEnable of about 1000 scripts in one frame. The hooked methods are those of the game's components
+        // found in district scenes (WakeHooks); time is counted for the outermost call only (base.OnEnable is part of it).
+        internal static string[] WakeNames = new string[0];
+        private static double[] wakeTotalMs = new double[0], wakeSpikeMs = new double[0], wakeMaxFrame = new double[0];
+        private static long[] wakeTotalCalls = new long[0];
+        private static readonly List<int> wakeOrder = new List<int>();
+
+        internal static void PrepareWake(string[] names)
+        {
+            int n = names.Length;
+            WakeNames = names;
+            wakeTotalMs = new double[n];
+            wakeSpikeMs = new double[n];
+            wakeMaxFrame = new double[n];
+            wakeTotalCalls = new long[n];
+            foreach (Bucket bk in new[] { cur, prev })
+            {
+                bk.WakeIdx.Clear();
+                bk.WakeMsBy = new double[n];
+                bk.WakeCallsBy = new int[n];
+                bk.WakeMs = 0;
+            }
+        }
+
+        internal static void OnWake(int index, double ms)
+        {
+            if (!Recording) return;
+            Bucket b = B;
+            if (index >= b.WakeMsBy.Length) return;
+            if (b.WakeCallsBy[index] == 0) b.WakeIdx.Add(index);
+            b.WakeMsBy[index] += ms;
+            b.WakeCallsBy[index]++;
+            b.WakeMs += ms;
+        }
+
+        /// <summary>Adds the frame to the totals; for a spike, the components that took 0.5 ms or more: "Type.Method ms (calls)".</summary>
+        private static string WakeFrame(Bucket b, bool spike)
+        {
+            foreach (int i in b.WakeIdx)
+            {
+                wakeTotalMs[i] += b.WakeMsBy[i];
+                wakeTotalCalls[i] += b.WakeCallsBy[i];
+                if (b.WakeMsBy[i] > wakeMaxFrame[i]) wakeMaxFrame[i] = b.WakeMsBy[i];
+                if (spike) wakeSpikeMs[i] += b.WakeMsBy[i];
+            }
+            if (!spike) return "";
+            wakeOrder.Clear();
+            foreach (int i in b.WakeIdx)
+            {
+                if (b.WakeMsBy[i] >= 0.5) wakeOrder.Add(i);
+            }
+            wakeOrder.Sort((x, y) => b.WakeMsBy[y].CompareTo(b.WakeMsBy[x]));
+            var sb = new StringBuilder();
+            sb.Append(F(b.WakeMs, "0.0")).Append(" ms in all");
+            for (int k = 0; k < wakeOrder.Count && k < 8; k++)
+            {
+                int i = wakeOrder[k];
+                sb.Append("; ").Append(WakeNames[i]).Append(' ').Append(F(b.WakeMsBy[i], "0.0")).Append(" (").Append(b.WakeCallsBy[i]).Append(')');
+            }
+            return sb.ToString();
         }
 
         /// <summary>SoundPlayer switched its audio source on or off by distance to the player (every SoundUpdateDelay, 1.5 s).</summary>
@@ -1188,6 +1265,24 @@ namespace Pathologic2WorldTuner
                 }
                 File.WriteAllText(Path.Combine(Folder, "resources.csv"), pb.ToString(), new UTF8Encoding(false));
 
+                if (WakeNames.Length > 0)
+                {
+                    var cb = new StringBuilder("method,calls,total_ms,avg_us,max_in_one_frame_ms,ms_in_spikes\n");
+                    var idx = new List<int>();
+                    for (int i = 0; i < WakeNames.Length; i++)
+                    {
+                        if (wakeTotalCalls[i] > 0) idx.Add(i);
+                    }
+                    idx.Sort((a, c) => wakeTotalMs[c].CompareTo(wakeTotalMs[a]));
+                    foreach (int i in idx)
+                    {
+                        cb.Append(WakeNames[i]).Append(',').Append(wakeTotalCalls[i]).Append(',').Append(F(wakeTotalMs[i], "0.0")).Append(',')
+                            .Append(F(wakeTotalMs[i] * 1000.0 / wakeTotalCalls[i], "0.0")).Append(',').Append(F(wakeMaxFrame[i])).Append(',')
+                            .Append(F(wakeSpikeMs[i], "0.0")).Append('\n');
+                    }
+                    File.WriteAllText(Path.Combine(Folder, "components.csv"), cb.ToString(), new UTF8Encoding(false));
+                }
+
                 if (groups != null && phaseFrames > 0)
                 {
                     // One line per engine step, the ones that made spikes longest first.
@@ -1438,6 +1533,79 @@ namespace Pathologic2WorldTuner
                 {
                 }
                 SceneRecorder.OnInstantiate(name, ms);
+            }
+        }
+
+        // --- the game's components of district scenes waking up (Awake/OnEnable/Start) and going away (OnDisable/OnDestroy)
+        [HarmonyPatch]
+        internal static class WakeHooks
+        {
+            // The game's script types in district scenes (scripts.csv of the second walk, 3 or more in all districts).
+            private static readonly string[] TypeNames =
+            {
+                "CrowdPoint", "EngineGameObject", "SoundPlayer", "CrowdpointGizmo", "POIWall", "LandingSpot", "SpawnpointGizmo",
+                "Rain.Puddle", "IdlePresetObject", "POIPlane", "POIBench", "Engine.Source.Controllers.SceneLoadStateController",
+                "EntityUtilityBinder", "LoadByDistanceFromSegment", "Rain.PuddleCutter", "Pathologic.Prototype.LightManagable",
+                "StorageAnimator", "Engine.Behaviours.DiseaseValueController", "PlagueSpots", "POICilinder", "VolumetricLight",
+                "ContainerAnimator", "Spawnpoint", "HerbRootsSpawnPoint", "LightServiceObject", "POIBase", "LightFlicker",
+                "VolumetricLightDensity", "GroupActivityObject", "PlagueIntroGrowingSpots",
+                "Engine.Behaviours.Engines.EngineTriggerEventBehaviour", "LightCameraDistance", "DeferredProjector", "AOFieldBaker",
+                "AOField", "NodeCanvas.Framework.Blackboard", "FlowCanvas.FlowScriptController", "LightCameraShadowDistance",
+                "FireLightAnimation", "Engine.Behaviours.SceneObjectContainer", "LoadByDistance", "DisableSoundAtMaxDistance",
+                "SphereParticleSystemCuller", "Engine.Behaviours.Engines.PointsOfInterest.LookAtPointOfInterest", "BurnedSurfaceEffect",
+                "DontLoad", "LandingSpotController", "HerbRootsTrigger", "HerbRoots", "LandingSpotObject", "PathPart", "RendererBurn",
+                "FocusModeInteractable", "FlameTarget", "SplineBendMarker", "CutsceneMecanimEvents", "AttachedGameObject",
+                "BodyPoseSetup", "DialogIndication", "TerrainMagnet", "SplineBend", "PatrolPath"
+            };
+
+            private static readonly string[] Methods = { "Awake", "OnEnable", "Start", "OnDisable", "OnDestroy" };
+            private static readonly Dictionary<MethodBase, int> index = new Dictionary<MethodBase, int>();
+            private static int depth;
+
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                index.Clear();
+                var names = new List<string>();
+                var list = new List<MethodBase>();
+                foreach (string tn in TypeNames)
+                {
+                    for (Type t = AccessTools.TypeByName(tn); t != null && t != typeof(MonoBehaviour) && t != typeof(object); t = t.BaseType)
+                    {
+                        if (t.Assembly != typeof(SoundPlayer).Assembly) break; // the game's own classes only
+                        foreach (string m in Methods)
+                        {
+                            // Not AccessTools.DeclaredMethod: it logs a warning for every type without the method.
+                            MethodInfo mi = t.GetMethod(m, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                                null, Type.EmptyTypes, null);
+                            if (mi == null || mi.IsAbstract || mi.IsGenericMethodDefinition || index.ContainsKey(mi)) continue;
+                            index[mi] = names.Count;
+                            names.Add(t.Name + "." + m);
+                            list.Add(mi);
+                        }
+                    }
+                }
+                SceneRecorder.PrepareWake(names.ToArray());
+                return list;
+            }
+
+            private static void Prefix(out long __state)
+            {
+                depth++;
+                __state = Stopwatch.GetTimestamp();
+            }
+
+            /// <summary>Once a frame: an exception inside a hooked method skips the postfix, so the nesting is reset.</summary>
+            internal static void ResetDepth() => depth = 0;
+
+            private static void Postfix(MethodBase __originalMethod, long __state)
+            {
+                depth--;
+                if (depth > 0) return; // counted in the outer call
+                if (depth < 0) depth = 0;
+                if (index.TryGetValue(__originalMethod, out int i))
+                {
+                    SceneRecorder.OnWake(i, (Stopwatch.GetTimestamp() - __state) * TickMs);
+                }
             }
         }
 
