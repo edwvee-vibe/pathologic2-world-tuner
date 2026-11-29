@@ -79,7 +79,8 @@ namespace Pathologic2WorldTuner
             {
                 float t = Time.realtimeSinceStartup - SceneRecorder.StartedAt;
                 GUILayout.Label($"Recording for {(int)(t / 60)}:{(int)(t % 60):00}: {SceneRecorder.LoadsSeen} scenes loaded, " +
-                                $"{SceneRecorder.UnloadsSeen} unloaded, {SceneRecorder.SpikesSeen} spikes, " +
+                                $"{SceneRecorder.UnloadsSeen} unloaded, {SceneRecorder.SpikesSeen} spikes " +
+                                $"({SceneRecorder.UiSpikesSeen} from opening or closing a window), " +
                                 $"{SceneRecorder.HitchesSeen} frames over {HitchMonitor.ThresholdMs.Value:0} ms", valueStyle);
             }
             if (SceneRecorder.Folder != null)

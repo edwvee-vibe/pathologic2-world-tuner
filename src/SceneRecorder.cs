@@ -38,7 +38,58 @@ namespace Pathologic2WorldTuner
         internal static bool Recording { get; private set; }
         internal static string Folder { get; private set; }
         internal static float StartedAt;
-        internal static int LoadsSeen, UnloadsSeen, HitchesSeen, SpikesSeen;
+        internal static int LoadsSeen, UnloadsSeen, HitchesSeen, SpikesSeen, UiSpikesSeen;
+
+        // ---------------------------------------------------------------- game windows (map, inventory, ...)
+        // Opening and closing a window costs 10-30 ms of scripts (110 ms the first time): those frames are marked so that
+        // they can be told apart from what happens while walking. UIService.Active / IsTransition are read once a frame.
+        private static UIService ui;
+        private static float nextUiLookup;
+        private static string lastWindow = "";
+        private static int windowChangedFrame = -1000;
+        internal const int UiFrames = 10; // frames after a window change that count as "window"
+
+        private static string WindowState(int frame, out bool uiFrame)
+        {
+            if (Time.unscaledTime >= nextUiLookup)
+            {
+                nextUiLookup = Time.unscaledTime + 1f;
+                try
+                {
+                    ui = ServiceLocator.GetService<UIService>();
+                }
+                catch
+                {
+                    ui = null;
+                }
+            }
+            string name = "";
+            bool transition = false;
+            try
+            {
+                if (ui != null && ui.IsInitialize)
+                {
+                    object active = ui.Active;
+                    name = active != null ? active.GetType().Name : "";
+                    transition = ui.IsTransition;
+                }
+            }
+            catch
+            {
+            }
+            if (name != lastWindow)
+            {
+                Event("window", name, 0, "was " + (lastWindow.Length > 0 ? lastWindow : "none"), false);
+                lastWindow = name;
+                windowChangedFrame = frame;
+            }
+            if (transition)
+            {
+                windowChangedFrame = frame;
+            }
+            uiFrame = transition || frame - windowChangedFrame <= UiFrames;
+            return transition ? name + " (switching)" : name;
+        }
         internal static string LastError;
 
         private static SceneRecorder instance;
@@ -271,7 +322,7 @@ namespace Pathologic2WorldTuner
                 eventsOut = new StreamWriter(Path.Combine(Folder, "events.csv"), false, new UTF8Encoding(false), 1 << 16);
                 framesOut.WriteLine("frame,clock,t_s,frame_ms," + string.Join(",", GroupColumns) + ",fixed_steps," +
                                     "loader_ms,bind_ms,sync_load_ms,spawn_ms,recorder_scan_ms," +
-                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,gc,cleanup,spike,notes");
+                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,gc,cleanup,window,window_change,spike,notes");
                 eventsOut.WriteLine("clock,t_s,frame,game_time,kind,name,ms,info,x,y,z");
             }
             catch (Exception e)
@@ -286,7 +337,9 @@ namespace Pathologic2WorldTuner
             prefabRequests.Clear();
             scanQueue.Clear();
             seenVariants.Clear();
-            LoadsSeen = UnloadsSeen = HitchesSeen = SpikesSeen = 0;
+            LoadsSeen = UnloadsSeen = HitchesSeen = SpikesSeen = UiSpikesSeen = 0;
+            lastWindow = "";
+            windowChangedFrame = -1000;
             recentCount = recentPos = 0;
             Rebaseline();
 
@@ -467,7 +520,8 @@ namespace Pathologic2WorldTuner
             // A spike: clearly longer than the frames around it (the rule used for the first recording), or over the hitch threshold.
             bool hitch = ms >= HitchMonitor.ThresholdMs.Value && frame > 1;
             bool spike = recentCount > 20 && (ms >= Math.Max(2f * baseline, baseline + 8f) || hitch);
-            string breakdown = seg != null ? Phases(seg, spike) : "";
+            string window = WindowState(frame, out bool uiFrame);
+            string breakdown = seg != null ? Phases(seg, spike, uiFrame) : "";
 
             if (framesOut != null)
             {
@@ -497,7 +551,8 @@ namespace Pathologic2WorldTuner
                 {
                     sb.Append("0,0,0,0,0,0,0,0,0,0,0,");
                 }
-                sb.Append(gcDelta).Append(',').Append(cleanupFrame ? 1 : 0).Append(',');
+                sb.Append(gcDelta).Append(',').Append(cleanupFrame ? 1 : 0).Append(',')
+                    .Append(Csv(window)).Append(',').Append(uiFrame ? 1 : 0).Append(',');
                 sb.Append(Csv(breakdown)).Append(',');
                 if (b != null && b.Notes.Length > 0)
                 {
@@ -532,12 +587,14 @@ namespace Pathologic2WorldTuner
             if (spike)
             {
                 SpikesSeen++;
+                if (uiFrame) UiSpikesSeen++;
                 string what = b == null ? "nothing hooked ran"
                     : FormattableString.Invariant($"loader {b.LoaderMs:0.0} ms (binding {b.BindMs:0.0}), sync loads {b.SyncLoadMs:0.0} ms, ") +
                       FormattableString.Invariant($"spawns {b.InstantiateMs:0.0} ms, recorder scan {b.ScanMs:0.0} ms; scenes loaded {b.Loaded}, unloaded {b.Unloaded}");
                 if (gcDelta > 0) what += $"; garbage collection x{gcDelta}";
                 if (cleanupFrame) what += "; game memory cleanup";
                 if (seg != null) what += $"; fixed steps {fixedSteps}";
+                if (uiFrame) what += "; window opened or closed: " + window;
                 if (breakdown.Length > 0) what += "; longer than usual: " + breakdown;
                 Event(hitch ? "hitch" : "spike", "", ms, what + FormattableString.Invariant($"; typical frame {baseline:0.0} ms"), true);
             }
@@ -547,7 +604,7 @@ namespace Pathologic2WorldTuner
         /// Per-segment statistics; for a spike, the segments that took longer than usual (time over their typical time,
         /// then the time itself), the largest first. Typical = moving average over frames that are not spikes.
         /// </summary>
-        private static string Phases(double[] seg, bool spike)
+        private static string Phases(double[] seg, bool spike, bool uiFrame)
         {
             int n = seg.Length;
             phaseFrames++;
@@ -557,6 +614,12 @@ namespace Pathologic2WorldTuner
                 segSum[i] += seg[i];
                 if (seg[i] > segMax[i]) segMax[i] = seg[i];
             }
+            if (uiFrame && !first)
+            {
+                // A game window opening or closing: named in frames.csv, but kept out of the typical times and of
+                // phases.csv, which describe walking.
+                return spike ? Breakdown(seg) : "";
+            }
             if (!spike || first)
             {
                 for (int i = 0; i < n; i++)
@@ -565,7 +628,6 @@ namespace Pathologic2WorldTuner
                 }
                 return "";
             }
-            order.Clear();
             int main = -1;
             double best = 0;
             for (int i = 0; i < n; i++)
@@ -579,9 +641,19 @@ namespace Pathologic2WorldTuner
                     best = ex;
                     main = i;
                 }
-                if (ex >= 0.5) order.Add(i);
             }
             if (main >= 0) spikeMain[main]++;
+            return Breakdown(seg);
+        }
+
+        /// <summary>The segments over their typical time by 0.5 ms or more, the largest first: "step +extra (time)".</summary>
+        private static string Breakdown(double[] seg)
+        {
+            order.Clear();
+            for (int i = 0; i < seg.Length; i++)
+            {
+                if (seg[i] - ema[i] >= 0.5) order.Add(i);
+            }
             order.Sort((a, c) => (seg[c] - ema[c]).CompareTo(seg[a] - ema[a]));
             var sb = new StringBuilder();
             for (int k = 0; k < order.Count && k < 6; k++)
