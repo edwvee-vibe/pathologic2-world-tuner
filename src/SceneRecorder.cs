@@ -109,6 +109,7 @@ namespace Pathologic2WorldTuner
             public double[] WakeMsBy = new double[0];
             public int[] WakeCallsBy = new int[0];
             public double WakeMs;
+            public readonly FrameTimes Sys = new FrameTimes(); // the game's systems (IUpdatable.ComputeUpdate), self time
 
             public void Reset(int frame)
             {
@@ -116,6 +117,7 @@ namespace Pathologic2WorldTuner
                 foreach (int i in WakeIdx) { WakeMsBy[i] = 0; WakeCallsBy[i] = 0; }
                 WakeIdx.Clear();
                 WakeMs = 0;
+                Sys.Reset();
                 LoaderMs = BindMs = SyncLoadMs = InstantiateMs = ScanMs = RequestMs = UnloadCallMs = 0;
                 Loaded = Unloaded = Requests = PrefabRequests = SyncLoads = Instantiates = SoundOn = SoundOff = StreamOn = StreamOff = 0;
                 LoadedPaths.Clear();
@@ -332,7 +334,7 @@ namespace Pathologic2WorldTuner
                 eventsOut = new StreamWriter(Path.Combine(Folder, "events.csv"), false, new UTF8Encoding(false), 1 << 16);
                 framesOut.WriteLine("frame,clock,t_s,frame_ms," + string.Join(",", GroupColumns) + ",fixed_steps," +
                                     "loader_ms,bind_ms,sync_load_ms,spawn_ms,recorder_scan_ms," +
-                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,sound_on,sound_off,stream_on,stream_off,components_ms,gc,cleanup,window,window_change,spike,notes");
+                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,sound_on,sound_off,stream_on,stream_off,components_ms,systems_ms,mem_mono_mb,mem_unity_mb,mem_textures_mb,gc,cleanup,window,window_change,spike,notes");
                 eventsOut.WriteLine("clock,t_s,frame,game_time,kind,name,ms,info,x,y,z");
             }
             catch (Exception e)
@@ -386,6 +388,8 @@ namespace Pathologic2WorldTuner
 
             Recording = true;
             StartedAt = Time.realtimeSinceStartup;
+            MemStartUnity = -1;
+            nextMemory = 0f;
             lastFrameTs = Stopwatch.GetTimestamp();
             lastGc = GC.CollectionCount(0);
             lastCleanup = MemoryTweaks.CleanupRunning;
@@ -420,7 +424,8 @@ namespace Pathologic2WorldTuner
             {
                 Plugin.Log.LogError("Recorder: unpatching failed: " + e);
             }
-            Event("stop", "", 0, $"{LoadsSeen} scenes loaded, {UnloadsSeen} unloaded, {SpikesSeen} spikes, {HitchesSeen} hitches", false);
+            Event("stop", "", 0, $"{LoadsSeen} scenes loaded, {UnloadsSeen} unloaded, {SpikesSeen} spikes, {HitchesSeen} hitches; " +
+                $"Unity memory {MemStartUnity / 1048576} MB at the start, {Profiler.GetTotalAllocatedMemoryLong() / 1048576} MB now", false);
             WriteSummary();
             CloseFiles();
             scanQueue.Clear();
@@ -557,12 +562,13 @@ namespace Pathologic2WorldTuner
                         .Append(b.Requests).Append(',').Append(b.Loaded).Append(',').Append(b.Unloaded).Append(',')
                         .Append(b.PrefabRequests).Append(',').Append(b.SyncLoads).Append(',').Append(b.Instantiates).Append(',')
                         .Append(b.SoundOn).Append(',').Append(b.SoundOff).Append(',').Append(b.StreamOn).Append(',').Append(b.StreamOff).Append(',')
-                        .Append(F(b.WakeMs)).Append(',');
+                        .Append(F(b.WakeMs)).Append(',').Append(F(b.Sys.Total)).Append(',');
                 }
                 else
                 {
-                    sb.Append("0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,");
+                    sb.Append("0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,");
                 }
+                MemoryColumns(sb);
                 sb.Append(gcDelta).Append(',').Append(cleanupFrame ? 1 : 0).Append(',')
                     .Append(Csv(window)).Append(',').Append(uiFrame ? 1 : 0).Append(',');
                 sb.Append(Csv(breakdown)).Append(',');
@@ -575,6 +581,8 @@ namespace Pathologic2WorldTuner
 
             string components = b != null && b.WakeIdx.Count > 0 ? WakeFrame(b, spike && !uiFrame) : "";
             RecorderPatches.WakeHooks.ResetDepth();
+            string systems = b != null && b.Sys.Idx.Count > 0 ? Systems.Frame(b.Sys, spike && !uiFrame, 0.5, 8) : "";
+            RecorderPatches.SystemHooks.ResetDepth();
 
             if (b != null)
             {
@@ -612,6 +620,7 @@ namespace Pathologic2WorldTuner
                 if (uiFrame) what += "; window opened or closed: " + window;
                 if (breakdown.Length > 0) what += "; longer than usual: " + breakdown;
                 if (components.Length > 0) what += "; scene components: " + components;
+                if (systems.Length > 0) what += "; game systems: " + systems;
                 Event(hitch ? "hitch" : "spike", "", ms, what + FormattableString.Invariant($"; typical frame {baseline:0.0} ms"), true);
                 if (seg != null && audioSeg >= 0 && seg[audioSeg] - ema[audioSeg] >= 2.0)
                 {
@@ -886,6 +895,44 @@ namespace Pathologic2WorldTuner
         private static double[] wakeTotalMs = new double[0], wakeSpikeMs = new double[0], wakeMaxFrame = new double[0];
         private static long[] wakeTotalCalls = new long[0];
         private static readonly List<int> wakeOrder = new List<int>();
+
+        // ---------------------------------------------------------------- the game's systems
+        // UpdateService runs about 30 updaters that call IUpdatable.ComputeUpdate of the game's systems (NPC behaviour,
+        // navigation, crowds, the quest machine, the messenger boys' teleports...). Self time per system type
+        // (SystemHooks), to find what makes the script spikes that have no other cause.
+        internal static readonly TimedGroup Systems = new TimedGroup();
+
+        internal static void PrepareSystems(string[] names)
+        {
+            Systems.Prepare(names);
+            cur.Sys.Ensure(names.Length);
+            prev.Sys.Ensure(names.Length);
+        }
+
+        internal static void OnSystem(int index, double ms)
+        {
+            if (!Recording) return;
+            B.Sys.Add(index, ms);
+        }
+
+        // Memory, once a second (empty columns in the other frames): Mono heap in use, Unity's allocations, textures.
+        private static float nextMemory;
+        internal static long MemStartUnity = -1;
+
+        private static void MemoryColumns(StringBuilder sb)
+        {
+            if (Time.unscaledTime < nextMemory)
+            {
+                sb.Append(",,,");
+                return;
+            }
+            nextMemory = Time.unscaledTime + 1f;
+            long unity = Profiler.GetTotalAllocatedMemoryLong();
+            if (MemStartUnity < 0) MemStartUnity = unity;
+            sb.Append(F(Profiler.GetMonoUsedSizeLong() / 1048576.0, "0")).Append(',')
+                .Append(F(unity / 1048576.0, "0")).Append(',')
+                .Append(F(Texture.currentTextureMemory / 1048576.0, "0")).Append(',');
+        }
 
         internal static void PrepareWake(string[] names)
         {
@@ -1265,6 +1312,10 @@ namespace Pathologic2WorldTuner
                 }
                 File.WriteAllText(Path.Combine(Folder, "resources.csv"), pb.ToString(), new UTF8Encoding(false));
 
+                if (Systems.Names.Length > 0)
+                {
+                    Systems.WriteCsv(Path.Combine(Folder, "systems.csv"), "system");
+                }
                 if (WakeNames.Length > 0)
                 {
                     var cb = new StringBuilder("method,calls,total_ms,avg_us,max_in_one_frame_ms,ms_in_spikes\n");
@@ -1533,6 +1584,70 @@ namespace Pathologic2WorldTuner
                 {
                 }
                 SceneRecorder.OnInstantiate(name, ms);
+            }
+        }
+
+        // --- the game's systems: IUpdatable.ComputeUpdate of every class of the game, self time (nested calls subtracted)
+        [HarmonyPatch]
+        internal static class SystemHooks
+        {
+            private static readonly Dictionary<MethodBase, int> index = new Dictionary<MethodBase, int>();
+            private const int MaxDepth = 64;
+            private static readonly long[] start = new long[MaxDepth], child = new long[MaxDepth];
+            private static int depth;
+
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                index.Clear();
+                var names = new List<string>();
+                var list = new List<MethodBase>();
+                Type iface = typeof(Engine.Common.IUpdatable);
+                Type[] types;
+                try
+                {
+                    types = typeof(AssetLoader).Assembly.GetTypes();
+                }
+                catch (ReflectionTypeLoadException e)
+                {
+                    types = Array.FindAll(e.Types, t => t != null);
+                }
+                foreach (Type t in types)
+                {
+                    if (!t.IsClass || t.IsAbstract || t.ContainsGenericParameters || !iface.IsAssignableFrom(t)) continue;
+                    MethodInfo mi = t.GetMethod("ComputeUpdate", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                        null, Type.EmptyTypes, null);
+                    if (mi == null || mi.IsAbstract || index.ContainsKey(mi)) continue;
+                    index[mi] = names.Count;
+                    names.Add(t.Name.Replace("_Generated", ""));
+                    list.Add(mi);
+                }
+                SceneRecorder.PrepareSystems(names.ToArray());
+                return list;
+            }
+
+            internal static void ResetDepth() => depth = 0;
+
+            private static void Prefix()
+            {
+                if (depth < MaxDepth)
+                {
+                    start[depth] = Stopwatch.GetTimestamp();
+                    child[depth] = 0;
+                }
+                depth++;
+            }
+
+            private static void Postfix(MethodBase __originalMethod)
+            {
+                if (depth <= 0) return;
+                depth--;
+                if (depth >= MaxDepth) return;
+                long elapsed = Stopwatch.GetTimestamp() - start[depth];
+                if (depth > 0 && depth - 1 < MaxDepth) child[depth - 1] += elapsed;
+                if (index.TryGetValue(__originalMethod, out int i))
+                {
+                    SceneRecorder.OnSystem(i, (elapsed - child[depth]) * TickMs);
+                }
             }
         }
 
