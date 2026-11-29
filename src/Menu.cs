@@ -24,7 +24,7 @@ namespace Pathologic2WorldTuner
         private const float ContentWidth = BaseWidth - 28f - 24f;
         private const float LabelWidth = 200f, SliderWidth = 270f, ValueWidth = 160f, ButtonWidth = 62f;
 
-        private static readonly string[] Tabs = { "Fog", "Distance", "Weather", "Sky", "Life & Lights", "Time & Player", "Free Camera & Image", "Memory & Loading" };
+        private static readonly string[] Tabs = { "Fog", "Distance", "Weather", "Sky", "Life & Lights", "Time & Player", "Free Camera & Image", "Memory & Loading", "Screen Effects" };
         private static readonly string[] FogModes = { "Off (game)", "Global", "Per weather" };
 
         public static bool IsOpen { get; private set; }
@@ -34,12 +34,12 @@ namespace Pathologic2WorldTuner
         private static int lastChangeFrame = -1;
         private static int tab;
 
-        internal const int FogTab = 0, DistanceTab = 1, WeatherTab = 2, SkyTab = 3, LifeTab = 4, TimeTab = 5, PhotoTab = 6, MemoryTab = 7;
+        internal const int FogTab = 0, DistanceTab = 1, WeatherTab = 2, SkyTab = 3, LifeTab = 4, TimeTab = 5, PhotoTab = 6, MemoryTab = 7, ScreenFxTab = 8;
         internal static int CurrentTab => tab;
 
         private static string physicsText;
         private static Vector2 scroll;
-        private static readonly float[] contentHeight = new float[8];
+        private static readonly float[] contentHeight = new float[9];
         private static string fogWeather;
         private static ConfigEntry<KeyboardShortcut> waitingFor;
         private static readonly Dictionary<ConfigEntryBase, float> pending = new Dictionary<ConfigEntryBase, float>();
@@ -179,7 +179,7 @@ namespace Pathologic2WorldTuner
         private static void DrawWindow(int id)
         {
             SelectInput(); // an open drop-down list takes the clicks before the controls under it
-            int newTab = GUILayout.SelectionGrid(tab, Tabs, 4, GUILayout.Height(52));
+            int newTab = GUILayout.SelectionGrid(tab, Tabs, 4, GUILayout.Height(78));
             if (newTab != tab)
             {
                 CommitPending();
@@ -214,6 +214,7 @@ namespace Pathologic2WorldTuner
                     case TimeTab: DrawTime(); break;
                     case PhotoTab: DrawPhoto(); break;
                     case MemoryTab: DrawMemory(); break;
+                    case ScreenFxTab: DrawScreenFx(); break;
                 }
             }
             catch (Exception e)

@@ -72,6 +72,7 @@ namespace Pathologic2WorldTuner
             LandingPush.BindConfig(Config);
             LoadingTweaks.BindConfig(Config);
             PlagueTweaks.BindConfig(Config);
+            ScreenFx.BindConfig(Config);
 
             // Sliders change values often, so the file is written on mouse release, not on every change.
             Config.SaveOnConfigSet = false;
@@ -84,6 +85,7 @@ namespace Pathologic2WorldTuner
             TryPatch(harmony, typeof(DistancePatches), "quality settings");
             TryPatch(harmony, typeof(TimePatches), "time of day (save guard)");
             RunStopSmoothing.Refresh();
+            ScreenFx.Refresh();
             try
             {
                 Presets.ApplyInstallDefaults();
@@ -213,6 +215,12 @@ namespace Pathologic2WorldTuner
             if (meter.enabled != showMeter)
             {
                 meter.enabled = showMeter;
+            }
+            bool watchFx = Menu.IsOpen && Menu.CurrentTab == Menu.ScreenFxTab;
+            if (watchFx != ScreenFx.Watching)
+            {
+                ScreenFx.Watching = watchFx; // the tab shows which effects are active: hooks stay while it is open
+                ScreenFx.Refresh();
             }
             bool showMonitor = HitchMonitor.Enabled.Value || (Menu.IsOpen && Menu.CurrentTab == Menu.MemoryTab);
             if (monitor.enabled != showMonitor)
