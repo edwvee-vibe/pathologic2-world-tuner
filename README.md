@@ -1,43 +1,42 @@
 # World Tuner for Pathologic 2
 
-> **Status: work in progress, not released yet.** There is no release package. Features are still being added and
-> tested in the game; settings, names and the config file may change, and some parts may not work as described.
-> If you want to try it anyway, build it from source (see below) and keep a backup of your saves.
+A [BepInEx](https://github.com/BepInEx/BepInEx) mod that opens up a number of the game's hidden settings in an in-game
+window (**F6**). It tries not to invent things: almost everything it changes is a value the game already has (weather
+templates, camera draw distances, house loading distances, crowd and lamp settings and so on), just not exposed in the
+menu.
 
-A [BepInEx](https://github.com/BepInEx/BepInEx) plugin with an in-game window (**F6**) to tune the town's look while
-you play:
+Pathologic 2 has an extremely dense fog that gets right in your eyes, and a short draw distance even with every
+setting at maximum. The main goal of this mod is to let you push the fog back (this is not Silent Hill) and to fix the
+draw distance. Besides that, it lets you edit other hidden parameters to fine-tune the world.
 
-- **Free camera** (**F9**), which the game does not have: fly anywhere with the world stopped or running, houses can
-  load around the camera, hide the interface and the player's hands, field of view, zoom, roll, depth of field with auto
-  focus. NPCs keep their poses, dithered hair stays smooth in a still frame.
-- **Weather**: switch to any of the game's weathers (Clear, CloudyPartial, RainSun, Cloudy, RainLight, RainHeavy, Menu),
-  lock the weather against the game's scripts, keep the streets wet (or dry).
-- **Sky**: clouds, day and night light, sun, moon and stars, colours of light, sky, fog and clouds, rain and wind; the
-  town's latitude, longitude, time zone and the sky's date (white nights, polar night, noon at 12:00).
-- **Life & lights**: where street crowds appear and disappear and how many, how far lamps cast shadows and keep their
-  light, the player's lantern (range, brightness, colour, shadows), birds per flock, falling leaves.
-- **Fog**: density, start distance, height fog level and sky haze, either one setting for every weather or a separate
-  setting for each weather. Volumetric light (light shafts) can be kept as in the game.
-- **Draw distance**: how far objects, trees and people are drawn, how far real houses and districts are loaded,
-  LOD bias, shadow distance, grass, terrain detail.
-- **Time of day**: set the hour or stop the clock.
-- **Physics rate**: Unity's fixed timestep (30 Hz in the game), 5–1000 Hz.
-- **Smooth run stop**: the game drops from running to walking speed within one physics step (Shift released, stamina
-  run out), which jerks the view; the mod can slow down over a set time instead (off by default).
-- **Landing camera push**: the game kicks the field of view on every landing after a jump, which reads as a jerk of the
-  view. The mod removes it by default; the slider brings it back in part or fully (the landing sound stays).
-- **Image**: exposure, contrast, saturation, white balance, strength of the player-state screen effects,
-  bloom, vignette, chromatic aberration, film grain, auto exposure.
-- **Memory & loading**: frame-time and hitch monitor, memory numbers, the game's scheduled memory cleanup, garbage
-  collector mode, background loading priority, GPU upload, texture streaming budget.
+**Help with presets and research of the settings is welcome.** The author tried to find compromise values for the fog
+and the draw distance, but there are many parameters, not all of them are clear-cut, raising them can hurt the frame
+rate and its stability a lot, and there was no way to test on weaker hardware. On installation the fog and the draw
+distance are set to the **Enhanced** presets; **Game** on any tab brings back the game's values.
 
-**Presets** on the Fog, Distance, Sky, Life & Lights, Memory & Loading tabs and for the image (post-processing): a
-drop-down with built-in presets and your own, saved as shareable text files in
-`BepInEx\config\pathologic2-world-tuner-<tab>-presets\`. Any preset except *Game* can be deleted (built-in ones are
-hidden and come back with *Restore built-in*). On the first start the fog and the draw distance are set to the
-*Enhanced* presets (a lighter fog, houses loaded farther, more detail); *Game* brings back the game's values.
+The mod also gives a better **free camera** (**F9**) than the developers' one.
 
 Everything is changed in memory at runtime. The mod does not modify game files, and saves stay clean.
+
+## Features
+
+- **Fog**: density, start distance, height fog level and sky haze, one setting for every weather or a separate one for
+  each weather; volumetric light can be kept as in the game; compensation for infected districts.
+- **Draw distance**: how far objects, trees and people are drawn, how far real houses and districts are loaded,
+  LOD bias, shadow distance, grass, terrain detail.
+- **Weather**: switch to any of the game's weathers, lock the weather against the game's scripts, wet or dry streets.
+- **Sky**: clouds, day and night light, sun, moon and stars, colours; the town's latitude, longitude, time zone and date.
+- **Life & lights**: street crowds, lamps, the player's lantern, birds, falling leaves.
+- **Free camera** (**F9**) and **image** (post-processing): fly with the world stopped or running, houses load around
+  the camera, depth of field, the engine's colour filters (exposure, contrast, saturation, white balance, bloom,
+  vignette, chromatic aberration and more).
+- **Memory & loading**: hitch monitor, the game's memory cleanup, garbage collector, loading and texture streaming.
+- Also: **time of day**, **physics rate** (30 Hz in the game, 5-1000 Hz), player movement speeds, a smoother stop when
+  running ends (off by default) and no field-of-view kick on landing after a jump (removed by default).
+
+**Presets** on the Fog, Distance, Sky, Life & Lights, Memory & Loading tabs and for the image: a drop-down with
+built-in presets and your own, saved as shareable text files in `BepInEx\config\pathologic2-world-tuner-<tab>-presets\`.
+Any preset except *Game* can be deleted (built-in ones are hidden and come back with *Restore built-in*).
 
 ## Requirements
 
@@ -46,13 +45,11 @@ Everything is changed in memory at runtime. The mod does not modify game files, 
 
 ## Installation
 
-There is no release yet, so the mod is built from source:
-
 1. Install BepInEx 5 x64 into the game folder (next to `Pathologic.exe`) and start the game once.
-2. Build and install it (see *Building from source*). The plugin ends up in
-   `BepInEx\plugins\pathologic2-world-tuner\Pathologic2WorldTuner.dll`.
+2. Extract `Pathologic2WorldTuner-<version>.zip` into the game folder (or build it from source, see below). The plugin
+   ends up in `BepInEx\plugins\pathologic2-world-tuner\Pathologic2WorldTuner.dll`.
 3. Start the game. `BepInEx\LogOutput.log` should contain a line like
-   `Pathologic 2 World Tuner 1.0.0: MenuKey=F6, Fog.Mode=Off`.
+   `Pathologic 2 World Tuner 1.0.0: MenuKey=F6, Fog.Mode=Global`.
 
 To uninstall, delete the `BepInEx\plugins\pathologic2-world-tuner` folder.
 
@@ -62,51 +59,15 @@ Press **F6** to open or close the window (Esc also closes it). While it is open 
 Every slider has a **Game** button that returns the game's value. Settings are saved to
 `BepInEx\config\pathologic2.worldtuner.cfg` and applied on every start; weather and time of day are one-off actions.
 
-### Weather
-
-Works like the game's console command `change_weather`: the picked weather is blended in on the base weather layer
-over the chosen time. The game's scripts keep changing the weather on their own schedule, so the next scripted change
-replaces it. The window also shows the four weather layers (base, planned events, district, cutscene) and their weights:
-when an upper layer is active, it covers the base layer.
-
-Below the layers:
-
-- **Weather lock** (not saved): *Base layer* stops the game's scripts from changing the everyday weather; *All layers*
-  also blocks storms and district or cutscene weather and their weights. The weather you pick in the window still works,
-  and loading a save still restores its weather.
-- **Wet streets**: *Fixed* holds the ground wetness and the puddles at the chosen levels, with or without rain.
-
-### Sky
-
-Multipliers on top of every weather (the game keeps blending the weathers as usual): cloud coverage, opacity,
-brightness, size, sharpness, light through clouds, colour and glow; for day and for night separately the sun- or
-moonlight, ambient light, shadow strength, sky reflections, sky brightness and contrast (day also Rayleigh, Mie and the
-glow around the sun); sun, moon and star size and brightness; warmth and saturation of the light, sky, ambient light, fog
-and clouds; rain strength and wind (cloud drift). Moonlight x6–x10 gives clearly lighter nights.
-
-**Where and when**: the game puts the town at 52° N, 85° E with clocks at UTC+8 and starts the sky on 15 August 1915.
-The tab changes the latitude, longitude, time zone and shifts the sky's date, and shows today's dawn and dusk.
-The tab's presets include *Noon at 12:00* (time zone = longitude / 15), *White nights*, *Polar day*, *Polar night* and
-*Equator*. Only the sky moves: street lamps, crowds and quests follow the clock, not the sun.
-
-### Life & lights
-
-- **Street crowds**: passers-by appear in a ring 50–75 m around the player and are removed beyond 100 m, at most 500 at
-  once. With a longer draw distance they pop up in plain view; moving the ring farther hides that, but points inside the
-  inner radius stay empty until you walk away. More distance means more NPCs at once (CPU). Works in a running game only.
-- **Street lamps**: lamps drop their shadows beyond 15-25 m and dim with the distance to the camera; both distances can be
-  multiplied. Point-light shadows are expensive: x2 and above may cost a lot of GPU time in lit streets.
-- **Lantern** (two point lights): range, brightness, colour warmth, shadows (Game / Off / Hard / Soft).
-- **Birds**: number of birds per flock (birds are added or removed one at a time). Each bird costs some CPU.
-- **Falling leaves**: rate and radius around the player.
-
 ### Fog
 
-Presets: *Game*, *Enhanced* (the default), *Enough fog*, *No fog*, *Thick*.
+Pushes the game's fog back. Presets: *Game*, *Enhanced* (the default), *Enough fog*, *No fog*, *Thick*. The fog in the
+main menu and in the town behaves somewhat differently, so judge a setting in the town.
 
-**Infected districts**: the game has no fog of its own there, so with a lighter fog their plague particles and haze are
-hardly visible. By default the fog goes back to the game's inside an infected district (fading in and out over 5 s),
-and the plague veil is a little stronger (x1.1). Also: ground fog there, plague particles and veil multipliers.
+**Infected districts**: the plague particles and haze of infected districts are noticeable only with the fog on, and
+the game has no fog of its own for them. So there are settings to compensate: by default the fog goes back to the
+game's inside an infected district (fading in and out over 5 s) and the plague veil is a little stronger (x1.1); there
+are also ground fog there and multipliers of the plague particles and the veil.
 
 Every weather has its own fog (density, start distance, height) and sky haze. Modes:
 
@@ -128,6 +89,10 @@ switches to later. Saves store only which weather is active, not the fog values.
 
 ### Draw distance
 
+The author noticed that for the same house several settings matter, depending on where the house is relative to the
+player (drawn as an object, as a district proxy, or loaded as a real house). The settings still need research and
+tuning. The easiest way to see a difference is to climb one of the Stairs into the Sky and switch the fog off.
+
 What limits the view in Pathologic 2 is not the LOD setting:
 
 - most objects (trees, fences, house facades, people) are cut at **150 m** by per-layer camera distances;
@@ -145,22 +110,57 @@ Presets **Game / Enhanced / Enough far / Max** set the whole tab at once (*Max*:
 heavy). Streaming sliders apply when released: larger values
 load more houses at once, which costs CPU time and memory and causes hitches while walking. Start with Houses x2–3.
 
-### Time of day
+### Weather
 
-Sets the solar time: sky, sun, street lamps and the day/night street crowds. Quests run on the separate game time,
-which is not changed. **Stop the clock** freezes the solar time. While a save is written, the mod puts back the game's
-solar time and clock speed, so saves are not affected. Sleeping or a script may set the time again on their own.
+Switch the weather.
 
-### Physics rate
+Works like the game's console command `change_weather`: the picked weather is blended in on the base weather layer
+over the chosen time. The game's scripts keep changing the weather on their own schedule, so the next scripted change
+replaces it. The window also shows the four weather layers (base, planned events, district, cutscene) and their weights:
+when an upper layer is active, it covers the base layer.
 
-The game steps physics 30 times per second (`Time.fixedDeltaTime` = 0.0333 s). The player's movement, blocking, the combat
-camera kicks, the animators of walking NPCs and ragdolls all advance in these steps. The slider covers 10–240 Hz, buttons
-and the **Exact** field accept 5–1000 Hz. Game code works in seconds, so speeds and timings stay the same; the CPU cost
-per second grows with the rate, and game speed multiplies the number of steps per frame. While the Time tab is open, the
-window shows the measured steps per frame and the time the physics part of the frame takes. With **Game** selected the
-mod does not touch the value at all. Ragdolls and combat were tuned for 30 Hz.
+Below the layers:
+
+- **Weather lock** (not saved): *Base layer* stops the game's scripts from changing the everyday weather; *All layers*
+  also blocks storms and district or cutscene weather and their weights. The weather you pick in the window still works,
+  and loading a save still restores its weather.
+- **Wet streets**: *Fixed* holds the ground wetness and the puddles at the chosen levels, with or without rain.
+
+### Sky
+
+The sky editor: multipliers on top of the game's weathers and the town's place and date for the sun, moon and stars.
+Its effect on the look and on performance has not been researched.
+
+Multipliers on top of every weather (the game keeps blending the weathers as usual): cloud coverage, opacity,
+brightness, size, sharpness, light through clouds, colour and glow; for day and for night separately the sun- or
+moonlight, ambient light, shadow strength, sky reflections, sky brightness and contrast (day also Rayleigh, Mie and the
+glow around the sun); sun, moon and star size and brightness; warmth and saturation of the light, sky, ambient light, fog
+and clouds; rain strength and wind (cloud drift). Moonlight x6–x10 gives clearly lighter nights.
+
+**Where and when**: the game puts the town at 52° N, 85° E with clocks at UTC+8 and starts the sky on 15 August 1915.
+The tab changes the latitude, longitude, time zone and shifts the sky's date, and shows today's dawn and dusk.
+The tab's presets include *Noon at 12:00* (time zone = longitude / 15), *White nights*, *Polar day*, *Polar night* and
+*Equator*. Only the sky moves: street lamps, crowds and quests follow the clock, not the sun.
+
+### Life & lights
+
+The world around the player: street crowds, lamps, the player's lantern, birds and leaves. The author has not looked
+closely at how these settings affect performance.
+
+- **Street crowds**: passers-by appear in a ring 50–75 m around the player and are removed beyond 100 m, at most 500 at
+  once. With a longer draw distance they pop up in plain view; moving the ring farther hides that, but points inside the
+  inner radius stay empty until you walk away. More distance means more NPCs at once (CPU). Works in a running game only.
+- **Street lamps**: lamps drop their shadows beyond 15-25 m and dim with the distance to the camera; both distances can be
+  multiplied. Point-light shadows are expensive: x2 and above may cost a lot of GPU time in lit streets.
+- **Lantern** (two point lights): range, brightness, colour warmth, shadows (Game / Off / Hard / Soft).
+- **Birds**: number of birds per flock (birds are added or removed one at a time). Each bird costs some CPU.
+- **Falling leaves**: rate and radius around the player.
 
 ### Free camera
+
+The game has a free flight mode through the console, but when you fly away from where you were, the world stops loading
+around the camera, and it cannot stop the world. This camera can do both, and the Free Camera & Image tab also has the
+engine's built-in colour filters (see *Image*).
 
 Press **F9** (or the button on the Free Camera & Image tab) during normal play. WASD moves, Q/E go up and down, the mouse looks,
 Shift and Ctrl change the speed, the wheel sets the speed, +/- zoom, Z/C roll, R levels the camera, H shows or hides the
@@ -184,6 +184,8 @@ every slider at Game the mod does not touch post-processing at all. Presets: *Vi
 
 ### Memory & loading
 
+The author has not noticed a clear effect from these settings.
+
 - **Hitch monitor**: frame times, and every frame longer than a threshold with what happened in it (garbage
   collection, the game's memory cleanup, scenes loaded or unloaded). Runs while the tab is open, or always if switched
   on; can write hitches to `LogOutput.log` with the local time (`Hitch at 21:14:03.512: 90 ms (game memory cleanup)`),
@@ -200,12 +202,28 @@ every slider at Game the mod does not touch post-processing at all. Presets: *Vi
 - **Texture streaming**: the budget for streamed textures and how far textures may be lowered to fit it, with the
   memory the textures want now.
 
+### Time of day
+
+Sets the solar time: sky, sun, street lamps and the day/night street crowds. Quests run on the separate game time,
+which is not changed. **Stop the clock** freezes the solar time. While a save is written, the mod puts back the game's
+solar time and clock speed, so saves are not affected. Sleeping or a script may set the time again on their own.
+
+### Physics rate
+
+The game steps physics 30 times per second (`Time.fixedDeltaTime` = 0.0333 s). The player's movement, blocking, the combat
+camera kicks, the animators of walking NPCs and ragdolls all advance in these steps. The slider covers 10–240 Hz, buttons
+and the **Exact** field accept 5–1000 Hz. Game code works in seconds, so speeds and timings stay the same; the CPU cost
+per second grows with the rate, and game speed multiplies the number of steps per frame. While the Time tab is open, the
+window shows the measured steps per frame and the time the physics part of the frame takes. With **Game** selected the
+mod does not touch the value at all. Ragdolls and combat were tuned for 30 Hz.
+
 ### Config
 
 `BepInEx\config\pathologic2.worldtuner.cfg`: sections `General` (window key, input blocking), `Weather`, `Fog`
 (`Mode`, `KeepVolumetricLight`), `Fog.Global`, `Fog.<weather>`, `Fog.Advanced`, `Distance.Rendering`,
 `Distance.Streaming`, `Distance.Detail`, `Player`, `Physics` (`Rate`), `Photo`, `Image`, `Memory`, `Loading`, `Monitor`,
-`Sky.Clouds`, `Sky.Day`, `Sky.Night`, `Sky.Bodies`, `Sky.Colors`, `Sky.Elements`, `Sky.Place`, `Sky.Wetness`, `Life`, `Lantern`. In the file, `-1` means "as in the game" for absolute values and `1` for
+`Sky.Clouds`, `Sky.Day`, `Sky.Night`, `Sky.Bodies`, `Sky.Colors`, `Sky.Elements`, `Sky.Place`, `Sky.Wetness`, `Life`, `Lantern`,
+`Plague` (infected districts), `Presets` (deleted built-in presets, first-start flag). In the file, `-1` means "as in the game" for absolute values and `1` for
 multipliers. Edit the file with the game closed (or use the window).
 
 ## How it works
