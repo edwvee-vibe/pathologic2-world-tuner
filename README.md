@@ -1,13 +1,13 @@
 # World Tuner for Pathologic 2
 
-A [BepInEx](https://github.com/BepInEx/BepInEx) mod that opens up a number of the game's hidden settings in an in-game
-window (**F6**). It tries not to invent things: almost everything it changes is a value the game already has (weather
-templates, camera draw distances, house loading distances, crowd and lamp settings and so on), just not exposed in the
-menu.
-
 Pathologic 2 has an extremely dense fog that gets right in your eyes, and a short draw distance even with every
-setting at maximum. The main goal of this mod is to let you push the fog back (this is not Silent Hill) and to fix the
-draw distance. Besides that, it lets you edit other hidden parameters to fine-tune the world.
+setting at maximum. The main goal of this [BepInEx](https://github.com/BepInEx/BepInEx) mod is to let you push the fog
+back (this is not Silent Hill) and to fix the draw distance. Besides that, it lets you edit other hidden parameters to
+fine-tune the world.
+
+It does this by opening up the game's own hidden settings in an in-game window (**F6**) and tries not to invent things:
+almost everything it changes is a value the game already has (weather templates, camera draw distances, house loading
+distances, crowd and lamp settings and so on), just not exposed in the menu.
 
 **Help with presets and research of the settings is welcome.** The author tried to find compromise values for the fog
 and the draw distance, but there are many parameters, not all of them are clear-cut, raising them can hurt the frame
