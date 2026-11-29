@@ -806,6 +806,16 @@ namespace Pathologic2WorldTuner
             }
         }
 
+        internal static void OnWindowStep(string name, double ms)
+        {
+            if (!Recording) return;
+            if (ms >= 0.2)
+            {
+                Note(B, name + " " + F(ms, "0.0") + "ms");
+            }
+            Event("window-step", name, ms, "", false);
+        }
+
         internal static void OnInstantiate(string name, double ms)
         {
             Bucket b = B;
@@ -1352,6 +1362,51 @@ namespace Pathologic2WorldTuner
                 {
                 }
                 SceneRecorder.OnInstantiate(name, ms);
+            }
+        }
+
+        // --- what opening and closing the map, the inventory and the HUD costs, step by step
+        [HarmonyPatch]
+        internal static class WindowSteps
+        {
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                var list = new List<MethodBase>();
+                void Add(Type t, string name)
+                {
+                    MethodInfo m = t != null ? AccessTools.DeclaredMethod(t, name) : null;
+                    if (m != null) list.Add(m);
+                }
+                Add(typeof(MapWindow), "OnEnable");
+                Add(typeof(MapWindow), "OnDisable");
+                Add(typeof(MapWindow), "Build2");
+                Add(typeof(MapWindow), "Clear");
+                Type inv = typeof(Engine.Impl.UI.Menu.Protagonist.Inventory.ProtagonistWindow);
+                Add(inv, "OnEnable");
+                Add(inv, "OnDisable");
+                Add(inv, "CreateContainers");
+                Add(inv, "DestroyContainers");
+                Type baseInv = typeof(Engine.Impl.UI.Menu.Protagonist.Inventory.BaseInventoryWindow<>).MakeGenericType(inv);
+                Add(baseInv, "Build2");
+                Add(baseInv, "Clear");
+                Add(baseInv, "OnEnable");
+                Add(baseInv, "OnDisable");
+                Type hud = typeof(Engine.Impl.UI.Menu.Protagonist.HeadUpDisplay.HudWindow);
+                Add(hud, "OnEnable");
+                Add(hud, "OnDisable");
+                Add(typeof(Engine.Impl.UI.Menu.UIWindow), "set_IsEnabled");
+                Add(typeof(Engine.Source.Commons.EngineApplication), "set_IsPaused");
+                Add(typeof(Engine.Source.Utility.PlayerUtility), "ShowPlayerHands");
+                return list;
+            }
+
+            private static void Prefix(out long __state) => __state = Stopwatch.GetTimestamp();
+
+            private static void Postfix(object __instance, MethodBase __originalMethod, long __state)
+            {
+                double ms = (Stopwatch.GetTimestamp() - __state) * TickMs;
+                string owner = __instance != null ? __instance.GetType().Name : __originalMethod.DeclaringType?.Name;
+                SceneRecorder.OnWindowStep(owner + "." + __originalMethod.Name, ms);
             }
         }
     }
