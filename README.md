@@ -12,7 +12,8 @@ distances, crowd and lamp settings and so on), just not exposed in the menu.
 **Help with presets and research of the settings is welcome.** The author tried to find compromise values for the fog
 and the draw distance, but there are many parameters, not all of them are clear-cut, raising them can hurt the frame
 rate and its stability a lot, and there was no way to test on weaker hardware. On installation the fog and the draw
-distance are set to the **Enhanced** presets; **Game** on any tab brings back the game's values.
+distance are set to the **Enhanced** presets; on a powerful computer the author suggests trying **Enough fog** and
+**Enough far**. **Game** on any tab brings back the game's values.
 
 The mod also gives a better **free camera** (**F9**) than the developers' one.
 
