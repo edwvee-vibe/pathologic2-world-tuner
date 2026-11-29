@@ -542,8 +542,8 @@ namespace Pathologic2WorldTuner
             PlainToggle(PlagueTweaks.GameFogInInfected, " Game fog in infected districts");
             PlainToggle(PlagueTweaks.GroundFogInInfected, " Ground fog in infected districts");
             GUILayout.EndHorizontal();
-            DefaultRow("Fade in (entering)", PlagueTweaks.FadeSeconds, 0f, 20f, 2.5f, v => v <= 0f ? "at once" : $"{v:0.0} s", false);
-            DefaultRow("Fade out (leaving)", PlagueTweaks.FadeOutSeconds, 0f, 20f, 1f, v => v <= 0f ? "at once" : $"{v:0.0} s", false);
+            DefaultRow("Fade in (entering)", PlagueTweaks.FadeSeconds, 0f, 20f, 5f, v => v <= 0f ? "at once" : $"{v:0.0} s", false);
+            DefaultRow("Fade out (leaving)", PlagueTweaks.FadeOutSeconds, 0f, 20f, 5f, v => v <= 0f ? "at once" : $"{v:0.0} s", false);
             FloatRow("Plague particles", PlagueTweaks.ParticlesScale, 0f, 10f, 0.05f, Mode.Scale, 1f, v => $"x{v:0.00}", null, true);
             FloatRow("Plague veil", PlagueTweaks.VeilScale, 0f, 10f, 0.05f, Mode.Scale, 1f, v => v <= 0f ? "hidden" : $"x{v:0.00}", null, true);
             GUILayout.Label("The game has no fog of its own for infected districts; these are ways to bring the mood back with a lighter " +

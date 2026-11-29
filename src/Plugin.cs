@@ -84,6 +84,14 @@ namespace Pathologic2WorldTuner
             TryPatch(harmony, typeof(DistancePatches), "quality settings");
             TryPatch(harmony, typeof(TimePatches), "time of day (save guard)");
             RunStopSmoothing.Refresh();
+            try
+            {
+                Presets.ApplyInstallDefaults();
+            }
+            catch (Exception e)
+            {
+                Log.LogError("Applying the first-start presets failed: " + e);
+            }
             LandingPush.Refresh();
 
             SceneManager.sceneLoaded += (scene, mode) => { MemoryTweaks.ScenesLoaded++; DistanceTweaks.OnSceneLoaded(scene); };

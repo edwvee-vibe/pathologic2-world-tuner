@@ -204,7 +204,9 @@ namespace Pathologic2WorldTuner
             return p.BuiltIn ? TomlTypeConverter.ConvertToString(e.DefaultValue, e.SettingType) : null;
         }
 
-        public void Apply(Preset p)
+        public void Apply(Preset p) => Apply(p, false);
+
+        public void Apply(Preset p, bool quiet)
         {
             beginApply?.Invoke();
             try
@@ -230,7 +232,10 @@ namespace Pathologic2WorldTuner
                 endApply?.Invoke();
             }
             Plugin.RequestSave();
-            Plugin.ShowMessage($"{Title} preset: {p.Name}");
+            if (!quiet)
+            {
+                Plugin.ShowMessage($"{Title} preset: {p.Name}");
+            }
             nextMatch = 0f;
         }
 
@@ -340,6 +345,32 @@ namespace Pathologic2WorldTuner
     /// <summary>The preset sets of the window's tabs.</summary>
     internal static class Presets
     {
+        /// <summary>
+        /// On a fresh install (no [Presets] InstallDefaultsApplied in the config yet) the fog and distance start from the
+        /// Enhanced presets; the "Game" values stay the config defaults, so Game still means the game.
+        /// </summary>
+        internal static void ApplyInstallDefaults()
+        {
+            ConfigEntry<bool> done = Plugin.Cfg.Bind("Presets", "InstallDefaultsApplied", false,
+                "Set after the first start, when the Enhanced fog and distance presets were applied. false = apply them again.");
+            if (done.Value)
+            {
+                return;
+            }
+            foreach (PresetStore store in new[] { Fog, Distance })
+            {
+                store.EnsureLoaded();
+                PresetStore.Preset enhanced = store.Find("Enhanced");
+                if (enhanced != null)
+                {
+                    store.Apply(enhanced, true);
+                }
+            }
+            done.Value = true;
+            Plugin.RequestSave();
+            Plugin.Log.LogInfo("First start: the Enhanced fog and distance presets are applied");
+        }
+
         private static PresetStore.Preset B(string name, params string[] pairs) => PresetStore.BuiltIn(name, pairs);
 
         internal static readonly PresetStore Fog = new PresetStore("fog", "Fog",
@@ -347,9 +378,8 @@ namespace Pathologic2WorldTuner
             new[]
             {
                 B("Game"),
-                B("Lighter", "Fog.Mode", "Global", "Fog.Global.DensityScale", "0.6", "Fog.Global.StartOffset", "10"),
-                B("Clear view", "Fog.Mode", "Global", "Fog.Global.DensityScale", "0.35", "Fog.Global.StartOffset", "40",
-                    "Fog.Global.FogginessScale", "0.6"),
+                B("Enhanced", "Fog.Mode", "Global", "Fog.Global.DensityScale", "0.7", "Fog.Global.StartOffset", "9"),
+                B("Enough fog", "Fog.Mode", "Global", "Fog.Global.DensityScale", "0.55", "Fog.Global.StartOffset", "38"),
                 B("No fog", "Fog.Mode", "Global", "Fog.Global.DensityScale", "0", "Fog.Global.FogginessScale", "0.3"),
                 B("Thick", "Fog.Mode", "Global", "Fog.Global.DensityScale", "2", "Fog.Global.FogginessScale", "1.5")
             },
@@ -360,12 +390,17 @@ namespace Pathologic2WorldTuner
             new[]
             {
                 B("Game"),
-                B("Far", "Distance.Rendering.Objects", "600", "Distance.Streaming.Houses", "2.5", "Distance.Streaming.Landmarks", "2",
-                    "Distance.Streaming.Districts", "1.5", "Distance.Detail.LodBias", "3", "Distance.Detail.ShadowDistance", "120",
-                    "Distance.Detail.GrassScale", "2", "Distance.Detail.GroundTexture", "300"),
-                B("Very far", "Distance.Rendering.Objects", "1500", "Distance.Streaming.Houses", "4", "Distance.Streaming.Landmarks", "3",
-                    "Distance.Streaming.Districts", "2", "Distance.Detail.LodBias", "5", "Distance.Detail.ShadowDistance", "200",
-                    "Distance.Detail.GrassScale", "3", "Distance.Detail.GroundTexture", "1000", "Distance.Detail.TerrainError", "8")
+                B("Enhanced", "Distance.Streaming.Houses", "1.75", "Distance.Streaming.Landmarks", "1.75", "Distance.Streaming.Districts", "1.5",
+                    "Distance.Detail.LodBias", "3", "Distance.Detail.GrassScale", "2.2", "Distance.Detail.TerrainError", "24"),
+                B("Enough far", "Distance.Streaming.Houses", "2.4", "Distance.Streaming.Landmarks", "2.3", "Distance.Streaming.Districts", "2.05",
+                    "Distance.Detail.LodBias", "4.35", "Distance.Detail.GrassScale", "3.2", "Distance.Detail.TerrainError", "28"),
+                // Every slider at its maximum (terrain mesh error at its minimum, the most detailed): very heavy.
+                B("Max", "Distance.Rendering.Objects", "6000", "Distance.Rendering.InfectionDecalsSameAsObjects", "true",
+                    "Distance.Rendering.Interiors", "1000", "Distance.Rendering.KeyBuildings", "6000", "Distance.Rendering.Terrain", "6000",
+                    "Distance.Rendering.FarClip", "6000", "Distance.Streaming.Houses", "6", "Distance.Streaming.Landmarks", "6",
+                    "Distance.Streaming.Districts", "4", "Distance.Streaming.IndoorLoad", "3", "Distance.Detail.LodBias", "8",
+                    "Distance.Detail.ShadowDistance", "500", "Distance.Detail.GrassScale", "6", "Distance.Detail.GroundTexture", "2000",
+                    "Distance.Detail.TerrainError", "1", "Distance.Detail.ReflectionCulling", "1")
             },
             null, DistanceTweaks.MarkDirty);
 

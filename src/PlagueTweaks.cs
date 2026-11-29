@@ -39,19 +39,19 @@ namespace Pathologic2WorldTuner
 
         internal static void BindConfig(ConfigFile cfg)
         {
-            GameFogInInfected = cfg.Bind("Plague", "GameFogInInfected", false,
-                "Experiment. In infected districts the fog goes back to the game's (fades in and out over ~2.5 s).");
+            GameFogInInfected = cfg.Bind("Plague", "GameFogInInfected", true,
+                "In infected districts the fog goes back to the game's (fading in and out over FadeSeconds / FadeOutSeconds).");
             GroundFogInInfected = cfg.Bind("Plague", "GroundFogInInfected", false,
                 "Experiment. In infected districts the height (ground) fog of the camera gets 4 times denser (fades in and out over ~2.5 s).");
             ParticlesScale = cfg.Bind("Plague", "ParticlesScale", 1f, new ConfigDescription(
                 "Experiment. Multiplier of the falling plague particles in infected districts. 1 = as in the game.", new AcceptableValueRange<float>(0f, 10f)));
-            VeilScale = cfg.Bind("Plague", "VeilScale", 1f, new ConfigDescription(
+            VeilScale = cfg.Bind("Plague", "VeilScale", 1.1f, new ConfigDescription(
                 "Experiment. Multiplier of the plague veil (the shafts of haze over infected districts). 1 = as in the game, 0 = hidden.",
                 new AcceptableValueRange<float>(0f, 10f)));
-            FadeSeconds = cfg.Bind("Plague", "FadeSeconds", 2.5f, new ConfigDescription(
+            FadeSeconds = cfg.Bind("Plague", "FadeSeconds", 5f, new ConfigDescription(
                 "How long the infected-district fog options take to fade in when entering a district, seconds. 0 = at once.",
                 new AcceptableValueRange<float>(0f, 20f)));
-            FadeOutSeconds = cfg.Bind("Plague", "FadeOutSeconds", 1f, new ConfigDescription(
+            FadeOutSeconds = cfg.Bind("Plague", "FadeOutSeconds", 5f, new ConfigDescription(
                 "How long they take to fade out when leaving a district, seconds. 0 = at once.", new AcceptableValueRange<float>(0f, 20f)));
             GameFogInInfected.SettingChanged += (s, e) =>
             {

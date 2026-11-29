@@ -34,7 +34,8 @@ you play:
 **Presets** on the Fog, Distance, Sky, Life & Lights, Memory & Loading tabs and for the image (post-processing): a
 drop-down with built-in presets and your own, saved as shareable text files in
 `BepInEx\config\pathologic2-world-tuner-<tab>-presets\`. Any preset except *Game* can be deleted (built-in ones are
-hidden and come back with *Restore built-in*).
+hidden and come back with *Restore built-in*). On the first start the fog and the draw distance are set to the
+*Enhanced* presets (a lighter fog, houses loaded farther, more detail); *Game* brings back the game's values.
 
 Everything is changed in memory at runtime. The mod does not modify game files, and saves stay clean.
 
@@ -101,6 +102,12 @@ The tab's presets include *Noon at 12:00* (time zone = longitude / 15), *White n
 
 ### Fog
 
+Presets: *Game*, *Enhanced* (the default), *Enough fog*, *No fog*, *Thick*.
+
+**Infected districts**: the game has no fog of its own there, so with a lighter fog their plague particles and haze are
+hardly visible. By default the fog goes back to the game's inside an infected district (fading in and out over 5 s),
+and the plague veil is a little stronger (x1.1). Also: ground fog there, plague particles and veil multipliers.
+
 Every weather has its own fog (density, start distance, height) and sky haze. Modes:
 
 - **Off**: as in the game.
@@ -134,7 +141,8 @@ What limits the view in Pathologic 2 is not the LOD setting:
 | World streaming | Houses, landmark buildings, districts (multipliers of the load/unload distances), load distance while indoors |
 | Detail | LOD bias, shadow distance, grass, sharp ground texture distance, terrain mesh error, reflection distance |
 
-Presets **Game / Far / Very far** set several sliders at once. Streaming sliders apply when released: larger values
+Presets **Game / Enhanced / Enough far / Max** set the whole tab at once (*Max*: every slider at its maximum, very
+heavy). Streaming sliders apply when released: larger values
 load more houses at once, which costs CPU time and memory and causes hitches while walking. Start with Houses x2–3.
 
 ### Time of day
