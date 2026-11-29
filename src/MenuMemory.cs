@@ -173,6 +173,11 @@ namespace Pathologic2WorldTuner
             FloatRow("House distance check", LoadingTweaks.HouseCheckInterval, 0.05f, 2f, 0.05f, Mode.Absolute, LoadingTweaks.GameInterval,
                 v => $"every {v:0.00} s");
             PlainToggle(LoadingTweaks.ParallelScenes, " Load several scenes at once (experiment)");
+            PlainToggle(FlockCache.Enabled, " Remember the birds' flock controller (about 4 ms less when a district appears)");
+            if (FlockCache.Enabled.Value && (FlockCache.Searches > 0 || FlockCache.Reused > 0))
+            {
+                GUILayout.Label($"      Flock controller looked up {FlockCache.Searches} time(s), given to landing spots {FlockCache.Reused} time(s).", hintStyle);
+            }
             GUILayout.Label("House distance check: each house checks its distance to you this often to start loading (the game: once a " +
                             "second, so a house may start up to 1 s late); the checks are cheap. Several scenes at once: the game loads " +
                             "house and district scenes strictly one after another; the developers turned parallel loading off, so it " +

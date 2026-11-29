@@ -74,6 +74,7 @@ namespace Pathologic2WorldTuner
             PlagueTweaks.BindConfig(Config);
             ScreenFx.BindConfig(Config);
             SceneRecorder.BindConfig(Config);
+            FlockCache.BindConfig(Config);
 
             // Sliders change values often, so the file is written on mouse release, not on every change.
             Config.SaveOnConfigSet = false;
@@ -96,6 +97,7 @@ namespace Pathologic2WorldTuner
                 Log.LogError("Applying the first-start presets failed: " + e);
             }
             LandingPush.Refresh();
+            FlockCache.Refresh();
 
             SceneManager.sceneLoaded += (scene, mode) =>
             {
