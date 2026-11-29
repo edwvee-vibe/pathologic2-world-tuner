@@ -100,7 +100,7 @@ namespace Pathologic2WorldTuner
         {
             public int Frame = -1;
             public double LoaderMs, BindMs, SyncLoadMs, InstantiateMs, ScanMs, RequestMs, UnloadCallMs;
-            public int Loaded, Unloaded, Requests, PrefabRequests, SyncLoads, Instantiates;
+            public int Loaded, Unloaded, Requests, PrefabRequests, SyncLoads, Instantiates, SoundOn, SoundOff, StreamOn, StreamOff;
             public readonly List<string> LoadedPaths = new List<string>();
             public readonly List<string> UnloadedPaths = new List<string>();
             public readonly StringBuilder Notes = new StringBuilder();
@@ -109,7 +109,7 @@ namespace Pathologic2WorldTuner
             {
                 Frame = frame;
                 LoaderMs = BindMs = SyncLoadMs = InstantiateMs = ScanMs = RequestMs = UnloadCallMs = 0;
-                Loaded = Unloaded = Requests = PrefabRequests = SyncLoads = Instantiates = 0;
+                Loaded = Unloaded = Requests = PrefabRequests = SyncLoads = Instantiates = SoundOn = SoundOff = StreamOn = StreamOff = 0;
                 LoadedPaths.Clear();
                 UnloadedPaths.Clear();
                 Notes.Length = 0;
@@ -243,6 +243,8 @@ namespace Pathologic2WorldTuner
                 }
             }
             groups[14] = other.ToArray();
+            audioSeg = FramePhases.Find("PostLateUpdate.UpdateAudio");
+            AudioSpikesSeen = 0;
         }
 
         private static int[] Seg(params string[] names)
@@ -322,7 +324,7 @@ namespace Pathologic2WorldTuner
                 eventsOut = new StreamWriter(Path.Combine(Folder, "events.csv"), false, new UTF8Encoding(false), 1 << 16);
                 framesOut.WriteLine("frame,clock,t_s,frame_ms," + string.Join(",", GroupColumns) + ",fixed_steps," +
                                     "loader_ms,bind_ms,sync_load_ms,spawn_ms,recorder_scan_ms," +
-                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,gc,cleanup,window,window_change,spike,notes");
+                                    "scene_requests,scenes_loaded,scenes_unloaded,resource_requests,sync_loads,spawns,sound_on,sound_off,stream_on,stream_off,gc,cleanup,window,window_change,spike,notes");
                 eventsOut.WriteLine("clock,t_s,frame,game_time,kind,name,ms,info,x,y,z");
             }
             catch (Exception e)
@@ -545,11 +547,12 @@ namespace Pathologic2WorldTuner
                     sb.Append(F(b.LoaderMs)).Append(',').Append(F(b.BindMs)).Append(',').Append(F(b.SyncLoadMs)).Append(',')
                         .Append(F(b.InstantiateMs)).Append(',').Append(F(b.ScanMs)).Append(',')
                         .Append(b.Requests).Append(',').Append(b.Loaded).Append(',').Append(b.Unloaded).Append(',')
-                        .Append(b.PrefabRequests).Append(',').Append(b.SyncLoads).Append(',').Append(b.Instantiates).Append(',');
+                        .Append(b.PrefabRequests).Append(',').Append(b.SyncLoads).Append(',').Append(b.Instantiates).Append(',')
+                        .Append(b.SoundOn).Append(',').Append(b.SoundOff).Append(',').Append(b.StreamOn).Append(',').Append(b.StreamOff).Append(',');
                 }
                 else
                 {
-                    sb.Append("0,0,0,0,0,0,0,0,0,0,0,");
+                    sb.Append("0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,");
                 }
                 sb.Append(gcDelta).Append(',').Append(cleanupFrame ? 1 : 0).Append(',')
                     .Append(Csv(window)).Append(',').Append(uiFrame ? 1 : 0).Append(',');
@@ -597,7 +600,63 @@ namespace Pathologic2WorldTuner
                 if (uiFrame) what += "; window opened or closed: " + window;
                 if (breakdown.Length > 0) what += "; longer than usual: " + breakdown;
                 Event(hitch ? "hitch" : "spike", "", ms, what + FormattableString.Invariant($"; typical frame {baseline:0.0} ms"), true);
+                if (seg != null && audioSeg >= 0 && seg[audioSeg] - ema[audioSeg] >= 2.0)
+                {
+                    AudioStarts(seg[audioSeg] - ema[audioSeg]);
+                }
             }
+        }
+
+        // ---------------------------------------------------------------- audio
+        // PostLateUpdate.UpdateAudio caused about half of the spike time while walking (second walk, 2026-11-29), mostly when
+        // a district scene appears, and the game's own sound log does not show those sounds. After such a frame the active
+        // audio sources that have just started (or whose clip is still loading) are listed. FindObjectsByType is slow, but runs
+        // only after such a spike, outside the measured frame.
+        private static int audioSeg = -1;
+        internal static int AudioSpikesSeen;
+
+        private static void AudioStarts(double excess)
+        {
+            AudioSpikesSeen++;
+            AudioSource[] all;
+            try
+            {
+                all = UnityEngine.Object.FindObjectsByType<AudioSource>(FindObjectsSortMode.None);
+            }
+            catch (Exception e)
+            {
+                Plugin.LogOnce("recorder.audio", "Recorder: listing audio sources failed: " + e);
+                return;
+            }
+            int playing = 0, started = 0;
+            var names = new Dictionary<string, int>();
+            foreach (AudioSource s in all)
+            {
+                if (s == null || !s.isActiveAndEnabled) continue;
+                bool isPlaying = s.isPlaying;
+                if (isPlaying) playing++;
+                AudioClip c = s.clip;
+                bool loading = c != null && c.loadState == AudioDataLoadState.Loading;
+                if (!(isPlaying && s.time <= 0.3f) && !loading) continue;
+                started++;
+                string scene = s.gameObject.scene.name;
+                string key = c == null ? "(no clip)" :
+                    c.name + " [" + c.loadType + (c.loadInBackground ? ", background" : "") + ", " + c.loadState + ", " +
+                    F(c.length, "0.0") + " s" + (s.loop ? ", loop" : "") + (s.playOnAwake ? ", play on awake" : "") + "]";
+                key = key + " in " + scene + "/" + s.gameObject.name;
+                names.TryGetValue(key, out int n);
+                names[key] = n + 1;
+            }
+            var list = new List<KeyValuePair<string, int>>(names);
+            list.Sort((a, c) => c.Value.CompareTo(a.Value));
+            var sb = new StringBuilder();
+            for (int i = 0; i < list.Count && i < 10; i++)
+            {
+                if (sb.Length > 0) sb.Append("; ");
+                sb.Append(list[i].Value > 1 ? list[i].Value + "x " : "").Append(list[i].Key);
+            }
+            if (list.Count > 10) sb.Append("; and ").Append(list.Count - 10).Append(" more");
+            Event("audio", "", excess, $"{all.Length} audio sources, {playing} playing, {started} just started or loading: " + sb, false);
         }
 
         /// <summary>
@@ -804,6 +863,23 @@ namespace Pathologic2WorldTuner
                 Note(b, "sync " + Short(path) + " " + F(ms, "0.0") + "ms");
                 Event("sync-load", path, ms, "Resources.Load (blocks the frame)", false);
             }
+        }
+
+        /// <summary>SoundPlayer switched its audio source on or off by distance to the player (every SoundUpdateDelay, 1.5 s).</summary>
+        internal static void OnSoundToggle(AudioSource source, bool on, bool wasPlaying, double ms)
+        {
+            if (!Recording || source == null) return;
+            Bucket b = B;
+            AudioClip c = source.clip;
+            bool stream = c != null && c.loadType == AudioClipLoadType.Streaming;
+            if (on) { b.SoundOn++; if (stream) b.StreamOn++; }
+            else { b.SoundOff++; if (stream) b.StreamOff++; }
+            string clip = c == null ? "(no clip yet)" : c.name + " [" + c.loadType + ", " + c.loadState + "]";
+            if (stream || ms >= 0.5)
+            {
+                Note(b, (on ? "sound on " : "sound off ") + clip + (wasPlaying ? " (was playing)" : "") + " " + F(ms, "0.0") + "ms");
+            }
+            Event(on ? "sound-on" : "sound-off", clip, ms, (wasPlaying ? "was playing; " : "") + source.gameObject.scene.name + "/" + source.gameObject.name, false);
         }
 
         internal static void OnWindowStep(string name, double ms)
@@ -1362,6 +1438,35 @@ namespace Pathologic2WorldTuner
                 {
                 }
                 SceneRecorder.OnInstantiate(name, ms);
+            }
+        }
+
+        // --- SoundPlayer (1600+ in district scenes) switches its audio source on and off by distance to the player
+        [HarmonyPatch(typeof(SoundPlayer), "UpdateEnable")]
+        internal static class SoundToggle
+        {
+            private static readonly AccessTools.FieldRef<SoundPlayer, AudioSource> source =
+                AccessTools.FieldRefAccess<SoundPlayer, AudioSource>("audioSource");
+
+            private struct State
+            {
+                public bool Enabled, Playing;
+                public long Ts;
+            }
+
+            private static void Prefix(SoundPlayer __instance, out State __state)
+            {
+                AudioSource s = source(__instance);
+                __state = new State { Enabled = s != null && s.enabled, Playing = s != null && s.isPlaying, Ts = Stopwatch.GetTimestamp() };
+            }
+
+            private static void Postfix(SoundPlayer __instance, State __state)
+            {
+                AudioSource s = source(__instance);
+                if (s != null && s.enabled != __state.Enabled)
+                {
+                    SceneRecorder.OnSoundToggle(s, s.enabled, __state.Playing, (Stopwatch.GetTimestamp() - __state.Ts) * TickMs);
+                }
             }
         }
 
