@@ -27,6 +27,7 @@ namespace Pathologic2WorldTuner
             public string Label, Key, Hint;
             public string[] Prefixes;
             public ConfigEntry<float> Scale;
+            public float Default = 1f; // the mod's default (the game's value is always 1)
             public float LastSeen = -100f;
         }
 
@@ -45,7 +46,9 @@ namespace Pathologic2WorldTuner
             S("Your hits", "OwnHits", "field-of-view kick and blur of your own punches and knife hits", "PlayerPunch", "PlayerKnife", "PunchEffect"),
             S("Fall damage", "FallDamage", "blur, field-of-view kick and vignette when hurt by a fall", "PlayerFallDamage"),
             S("Low health", "LowHealth", "pulsing reddish vignette and colour while health is low (stays until healed)", "Health"),
-            S("Low stamina", "LowStamina", "grey, colder and darker picture while stamina is low", "Stamina"),
+            // Off by default: low stamina is normal in this game, and the grey filter only gets in the way of the picture.
+            new Source { Label = "Low stamina", Key = "LowStamina", Hint = "grey, colder and darker picture while stamina is low",
+                Prefixes = new[] { "Stamina" }, Default = 0f },
             S("Infected district", "InfectedDistrict", "colour shift while in an infected district", "Diseased Region"),
             S("Closed district", "ClosedDistrict", "colour shift while in a closed (blocked) district", "Blocked Region"),
             S("Diseased people nearby", "DiseasedNearby", "blur and vignette near diseased people", "NPCDiseasedEffect"),
@@ -98,8 +101,9 @@ namespace Pathologic2WorldTuner
         {
             foreach (Source s in Sources)
             {
-                s.Scale = cfg.Bind("ScreenFx.Sources", s.Key, 1f, new ConfigDescription(
-                    $"{s.Label}: {s.Hint}. Multiplier, 1 = as in the game, 0 = off.", new AcceptableValueRange<float>(0f, 3f)));
+                s.Scale = cfg.Bind("ScreenFx.Sources", s.Key, s.Default, new ConfigDescription(
+                    $"{s.Label}: {s.Hint}. Multiplier, 1 = as in the game, 0 = off." + (s.Default != 1f ? $" The mod's default: {s.Default:0.##}." : ""),
+                    new AcceptableValueRange<float>(0f, 3f)));
                 s.Scale.SettingChanged += (o, e) => Refresh();
             }
             foreach (Channel c in Channels)

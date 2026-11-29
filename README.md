@@ -13,7 +13,8 @@ distances, crowd and lamp settings and so on), just not exposed in the menu.
 and the draw distance, but there are many parameters, not all of them are clear-cut, raising them can hurt the frame
 rate and its stability a lot, and there was no way to test on weaker hardware. On installation the fog and the draw
 distance are set to the **Enhanced** presets; on a powerful computer the author suggests trying **Enough fog** and
-**Enough far**. **Game** on any tab brings back the game's values.
+**Enough far**. **Game** on any tab brings back the game's values. The grey post-filter of low stamina is off by default
+(Screen Effects tab): low stamina is the norm in this game, so the effect only gets in the way of enjoying the picture.
 
 The mod also gives a better **free camera** (**F9**) than the developers' one.
 
@@ -182,6 +183,15 @@ Applied after the game's own effects, every frame, to the game camera's post-pro
 aberration: 0 keeps the picture neutral. Effects that are off in the game (for example grain) cannot be scaled. With
 every slider at Game the mod does not touch post-processing at all. Presets: *Vivid*, *Bleak*, *Plague*, *Old photo*,
 *Noir*. TAA sharpness is in the DLSS mod.
+
+### Screen effects
+
+How strongly the screen effects on the player show: hits, falls, low health, infection, infected district, twyrine,
+dreams, focus mode, stealth and others (20 sources found in the game's effect graphs), and six kinds of change for all
+of them at once (blur, waves, field-of-view kicks, chromatic aberration, colour shifts, vignette); x0-x3 each, the final
+strength is source x kind. While the tab is open, the sources whose effect is on the screen now are marked *(active)*.
+Low stamina is off by default. Low health stays until you heal. The grey streaks at the screen edges while infected are most likely
+drawn by the interface, not by these effects.
 
 ### Memory & loading
 
