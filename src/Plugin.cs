@@ -74,6 +74,7 @@ namespace Pathologic2WorldTuner
             PlagueTweaks.BindConfig(Config);
             ScreenFx.BindConfig(Config);
             SceneRecorder.BindConfig(Config);
+            RouteRecorder.BindConfig(Config);
 
             // Sliders change values often, so the file is written on mouse release, not on every change.
             Config.SaveOnConfigSet = false;
@@ -117,6 +118,7 @@ namespace Pathologic2WorldTuner
             monitor = gameObject.AddComponent<HitchMonitor>();
             monitor.enabled = false;
             SceneRecorder.Attach(gameObject); // enabled only while recording
+            RouteRecorder.Attach(gameObject);
 
             Log.LogInfo($"{Name} {Version}: MenuKey={MenuKey.Value}, Fog.Mode={FogTweaks.Mode.Value}");
             if (MenuOpenOnStart.Value)

@@ -97,6 +97,43 @@ namespace Pathologic2WorldTuner
                             "that time has its own column and is not counted as the game's." +
                             (SceneRecorder.Key.Value.MainKey != KeyCode.None ? $" Key: {SceneRecorder.Key.Value}." : ""), hintStyle);
 
+            // --- route
+            GUILayout.Space(10);
+            GUILayout.Label("Route (repeatable walks)", headerStyle);
+            GUILayout.BeginHorizontal();
+            GUI.enabled = !RouteRecorder.Replaying;
+            if (GUILayout.Button(RouteRecorder.Recording ? "Stop recording route" : "Record route",
+                    RouteRecorder.Recording ? selectedButton : GUI.skin.button, GUILayout.Width(170)))
+            {
+                RouteRecorder.ToggleRecording();
+            }
+            GUI.enabled = !RouteRecorder.Recording;
+            if (GUILayout.Button(RouteRecorder.Replaying ? "Stop playback" : "Play newest route",
+                    RouteRecorder.Replaying ? selectedButton : GUI.skin.button, GUILayout.Width(170)))
+            {
+                RouteRecorder.ToggleReplay();
+            }
+            GUI.enabled = true;
+            PlainToggle(RouteRecorder.RecordLoadsWithReplay, " Record loads during playback");
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+            if (RouteRecorder.Recording)
+            {
+                GUILayout.Label($"Recording the route: {RouteRecorder.RecordedSeconds:0} s", valueStyle);
+            }
+            else if (RouteRecorder.Replaying)
+            {
+                GUILayout.Label($"Playing back: {RouteRecorder.ReplayTime:0} of {RouteRecorder.ReplayLength:0} s", valueStyle);
+            }
+            if (RouteRecorder.LastFile != null)
+            {
+                GUILayout.Label("Route file: " + RouteRecorder.LastFile, valueStyle);
+            }
+            GUILayout.Label("Record: start outdoors, close the window, walk the route, open the window and stop. Playback moves the " +
+                            "player along the newest recorded route at the recorded speed (no keys are pressed; your own walking is " +
+                            "switched off meanwhile), so the same districts and houses load in the same order every time. For " +
+                            "unattended runs, [Route] AutoReplay in the config plays it once after a save is loaded.", hintStyle);
+
             // --- memory
             MemoryStats.Refresh();
             GUILayout.Space(10);
