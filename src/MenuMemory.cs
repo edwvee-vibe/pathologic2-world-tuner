@@ -129,7 +129,8 @@ namespace Pathologic2WorldTuner
             {
                 GUILayout.Label("Route file: " + RouteRecorder.LastFile, valueStyle);
             }
-            GUILayout.Label("Record: start outdoors, close the window, walk the route, open the window and stop. Playback moves the " +
+            GUILayout.Label($"Keys: {RouteRecorder.RecordKey.Value} records (press again to stop), {RouteRecorder.ReplayKey.Value} plays back. " +
+                            "Record: start outdoors, walk the route, stop. Playback moves the " +
                             "player along the newest recorded route at the recorded speed (no keys are pressed; your own walking is " +
                             "switched off meanwhile), so the same districts and houses load in the same order every time. For " +
                             "unattended runs, [Route] AutoReplay in the config plays it once after a save is loaded.", hintStyle);

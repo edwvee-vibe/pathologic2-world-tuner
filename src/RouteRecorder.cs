@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using BepInEx;
 using BepInEx.Configuration;
@@ -9,6 +10,8 @@ using Engine.Behaviours.Components;
 using Engine.Common;
 using Engine.Common.Services;
 using Engine.Source.Commons;
+using Engine.Source.Components;
+using Engine.Source.Components.Regions;
 using Engine.Source.Services.CameraServices;
 using Engine.Source.Utility;
 using HarmonyLib;
@@ -36,6 +39,7 @@ namespace Pathologic2WorldTuner
 
         internal static bool Recording { get; private set; }
         internal static bool Replaying { get; private set; }
+        internal static bool Teleporting { get; private set; }
         internal static string LastFile { get; private set; }
         internal static float ReplayLength => points.Count > 0 ? points[points.Count - 1].T : 0f;
         internal static float ReplayTime => Replaying ? Time.realtimeSinceStartup - replayStart : 0f;
@@ -52,7 +56,8 @@ namespace Pathologic2WorldTuner
         private static float recordStart, replayStart, stopRecorderAt = -1f;
         private static int cursor;
         private static bool autoDone, recorderStartedByReplay;
-        private static float controllableSince = -1f;
+        private static float controllableSince = -1f, teleportedAt, arrivedSince = -1f;
+        private const float TeleportDistance = 30f;
 
         private static readonly AccessTools.FieldRef<FirstPersonCameraController, float> pitchField =
             AccessTools.FieldRefAccess<FirstPersonCameraController, float>("xRotationAngle");
@@ -66,8 +71,9 @@ namespace Pathologic2WorldTuner
                 "the newest recorded route once (with the load recorder if RecordLoadsWithReplay). Writes 'Route: replay finished' " +
                 "to LogOutput.log at the end.");
             AutoReplayDelay = cfg.Bind("Route", "AutoReplayDelay", 5f, "Seconds to wait before the automatic playback.");
-            RecordKey = cfg.Bind("Route", "RecordKey", KeyboardShortcut.Empty, "Optional key: start / stop recording the route.");
-            ReplayKey = cfg.Bind("Route", "ReplayKey", KeyboardShortcut.Empty, "Optional key: play the newest route / stop the playback.");
+            RecordKey = cfg.Bind("Route", "RecordKey", new KeyboardShortcut(KeyCode.F11), "Start / stop recording the route.");
+            ReplayKey = cfg.Bind("Route", "ReplayKey", new KeyboardShortcut(KeyCode.F11, KeyCode.LeftShift),
+                "Play the newest route / stop the playback.");
             RecordLoadsWithReplay = cfg.Bind("Route", "RecordLoadsWithReplay", true,
                 "Start the load recorder (Memory & Loading) together with a route playback and stop it 2 s after the route ends.");
         }
@@ -96,7 +102,7 @@ namespace Pathologic2WorldTuner
             points.Clear();
             recordStart = Time.realtimeSinceStartup;
             Recording = true;
-            Plugin.ShowMessage("Recording the route: walk it, then stop here (F6, Memory & Loading)");
+            Plugin.ShowMessage($"Recording the route: walk it, then press {RecordKey.Value} (or stop it in F6, Memory & Loading)");
         }
 
         internal static void StopRecording()
@@ -135,12 +141,18 @@ namespace Pathologic2WorldTuner
 
         internal static void ToggleReplay()
         {
-            if (Replaying) StopReplay("stopped"); else StartReplay();
+            if (Teleporting)
+            {
+                Teleporting = false;
+                Plugin.ShowMessage("Route: playback cancelled");
+            }
+            else if (Replaying) StopReplay("stopped");
+            else StartReplay();
         }
 
         internal static bool StartReplay()
         {
-            if (Recording || Replaying) return false;
+            if (Recording || Replaying || Teleporting) return false;
             string file = NewestRoute();
             if (file == null)
             {
@@ -163,6 +175,38 @@ namespace Pathologic2WorldTuner
                 return false;
             }
             if (points.Count < 2) return false;
+            LastFile = file;
+            Vector3 start = new Vector3(points[0].X, points[0].Y, points[0].Z);
+            float far = Vector3.Distance(player.position, start);
+            if (far >= TeleportDistance)
+            {
+                // E.g. right after loading a save (saves are indoors only): the game's own teleport (as the developers' map
+                // teleport, with a location change), then the playback starts once the player stands there and can move.
+                try
+                {
+                    IEntity p = ServiceLocator.GetService<ISimulation>().Player;
+                    LocationComponent outdoor = RegionUtility.GetRegionByName(ScriptableObjectInstance<GameSettingsData>.Instance.DefaultRegionName)
+                        .GetComponent<LocationComponent>();
+                    p.GetComponent<NavigationComponent>().TeleportTo(outdoor, start, Quaternion.Euler(0f, points[0].Yaw, 0f));
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogError("Route: teleport to the start failed: " + e);
+                    return false;
+                }
+                Teleporting = true;
+                teleportedAt = Time.realtimeSinceStartup;
+                arrivedSince = -1f;
+                Plugin.Log.LogInfo($"Route: the player is {far:0} m from the start: teleporting there first");
+                Plugin.ShowMessage("Route: teleporting to the start");
+                return true;
+            }
+            return BeginReplay(far);
+        }
+
+        private static bool BeginReplay(float jump)
+        {
+            string file = LastFile;
             try
             {
                 harmony = harmony ?? new Harmony(Plugin.Guid + ".route");
@@ -173,8 +217,6 @@ namespace Pathologic2WorldTuner
                 Plugin.Log.LogError("Route: patching failed, no playback: " + e);
                 return false;
             }
-            LastFile = file;
-            float jump = Vector3.Distance(player.position, new Vector3(points[0].X, points[0].Y, points[0].Z));
             if (RecordLoadsWithReplay.Value && !SceneRecorder.Recording)
             {
                 SceneRecorder.Start();
@@ -276,8 +318,18 @@ namespace Pathologic2WorldTuner
         {
             try
             {
-                if (RecordKey.Value.MainKey != KeyCode.None && RecordKey.Value.IsDown() && !Replaying) ToggleRecording();
-                else if (ReplayKey.Value.MainKey != KeyCode.None && ReplayKey.Value.IsDown() && !Recording) ToggleReplay();
+                // The shortcut with more modifier keys first: Shift+F11 also satisfies a plain F11 shortcut.
+                bool replayFirst = ReplayKey.Value.Modifiers.Count() >= RecordKey.Value.Modifiers.Count();
+                bool replay = ReplayKey.Value.MainKey != KeyCode.None && ReplayKey.Value.IsDown();
+                bool record = RecordKey.Value.MainKey != KeyCode.None && RecordKey.Value.IsDown();
+                if (replay && (replayFirst || !record))
+                {
+                    if (!Recording) ToggleReplay();
+                }
+                else if (record && !Replaying)
+                {
+                    ToggleRecording();
+                }
             }
             catch (Exception e)
             {
@@ -305,13 +357,17 @@ namespace Pathologic2WorldTuner
                     });
                 }
             }
+            if (Teleporting)
+            {
+                WaitForArrival();
+            }
             if (stopRecorderAt > 0f && Time.realtimeSinceStartup >= stopRecorderAt)
             {
                 stopRecorderAt = -1f;
                 recorderStartedByReplay = false;
                 SceneRecorder.Stop();
             }
-            if (AutoReplay.Value && !autoDone && !Replaying && !Recording)
+            if (AutoReplay.Value && !autoDone && !Replaying && !Recording && !Teleporting)
             {
                 bool ready = false;
                 try
@@ -335,6 +391,43 @@ namespace Pathologic2WorldTuner
                     Plugin.Log.LogInfo("Route: automatic playback");
                     StartReplay();
                 }
+            }
+        }
+
+        /// <summary>After the teleport: starts the playback once the player stands at the start and can move (a few seconds).</summary>
+        private static void WaitForArrival()
+        {
+            float now = Time.realtimeSinceStartup;
+            if (now - teleportedAt > 120f)
+            {
+                Teleporting = false;
+                Plugin.Log.LogWarning("Route: the teleport to the start did not finish within 2 minutes; no playback");
+                return;
+            }
+            bool there = false;
+            try
+            {
+                Transform t = PlayerTransform(out _, out _);
+                there = t != null && PlayerUtility.IsPlayerCanControlling &&
+                        Vector3.Distance(t.position, new Vector3(points[0].X, points[0].Y, points[0].Z)) < 3f;
+            }
+            catch
+            {
+            }
+            if (!there)
+            {
+                arrivedSince = -1f;
+                return;
+            }
+            if (arrivedSince < 0f)
+            {
+                arrivedSince = now;
+            }
+            else if (now - arrivedSince >= Mathf.Max(2f, AutoReplayDelay.Value))
+            {
+                Teleporting = false;
+                Plugin.Log.LogInfo($"Route: at the start after {now - teleportedAt:0.0} s");
+                BeginReplay(0f);
             }
         }
 
