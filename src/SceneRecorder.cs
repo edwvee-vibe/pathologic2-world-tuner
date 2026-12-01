@@ -331,6 +331,7 @@ namespace Pathologic2WorldTuner
                 Folder = Path.Combine(Path.Combine(Paths.BepInExRootPath, "WorldTunerRecordings"), DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
                 Directory.CreateDirectory(Folder);
                 framesOut = new StreamWriter(Path.Combine(Folder, "frames.csv"), false, new UTF8Encoding(false), 1 << 16);
+                RenderStats.Start(Folder);
                 eventsOut = new StreamWriter(Path.Combine(Folder, "events.csv"), false, new UTF8Encoding(false), 1 << 16);
                 framesOut.WriteLine("frame,clock,t_s,frame_ms," + string.Join(",", GroupColumns) + ",fixed_steps," +
                                     "loader_ms,bind_ms,sync_load_ms,spawn_ms,recorder_scan_ms," +
@@ -438,6 +439,7 @@ namespace Pathologic2WorldTuner
         private static void CloseFiles()
         {
             try { framesOut?.Dispose(); } catch { }
+            RenderStats.Stop();
             try { eventsOut?.Dispose(); } catch { }
             framesOut = eventsOut = null;
         }
@@ -454,6 +456,7 @@ namespace Pathologic2WorldTuner
 
         private void Update()
         {
+            RenderStats.Sample();
             long now = Stopwatch.GetTimestamp();
             float ms = (float)((now - lastFrameTs) * TickMs);
             lastFrameTs = now;
