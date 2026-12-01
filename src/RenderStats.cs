@@ -22,6 +22,7 @@ namespace Pathologic2WorldTuner
         {
             "setpass", "batches", "draw_calls", "skinned_visible", "shadow_casters", "triangles", "vertices", "textures", "textures_mb"
         };
+        // plus: mip levels waiting to load, desired minus current texture memory (MB), upload time slice (ms)
         private static ProfilerRecorder[] recorders;
         private static StreamWriter output;
         private static readonly StringBuilder line = new StringBuilder(160);
@@ -34,7 +35,7 @@ namespace Pathologic2WorldTuner
                 recorders = new ProfilerRecorder[names.Length];
                 for (int i = 0; i < names.Length; i++) recorders[i] = ProfilerRecorder.StartNew(ProfilerCategory.Render, names[i]);
                 output = new StreamWriter(Path.Combine(folder, "render.csv"), false, new UTF8Encoding(false), 1 << 16);
-                output.WriteLine("frame," + string.Join(",", columns));
+                output.WriteLine("frame," + string.Join(",", columns) + ",mips_pending,tex_missing_mb,upload_slice_ms");
             }
             catch (Exception e)
             {
@@ -54,6 +55,9 @@ namespace Pathologic2WorldTuner
                 if (i == recorders.Length - 1 && v > 0) v /= 1048576;
                 line.Append(',').Append(v);
             }
+            line.Append(',').Append((long)Texture.streamingTextureLoadingCount + (long)Texture.streamingTexturePendingLoadCount);
+            line.Append(',').Append(((long)Texture.desiredTextureMemory - (long)Texture.currentTextureMemory) / 1048576);
+            line.Append(',').Append(QualitySettings.asyncUploadTimeSlice);
             output.WriteLine(line.ToString());
         }
 

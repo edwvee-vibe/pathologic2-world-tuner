@@ -78,6 +78,7 @@ namespace Pathologic2WorldTuner
             CoroutineProbe.BindConfig(Config);
             UpdateProbe.BindConfig(Config);
             ActivationProbe.BindConfig(Config);
+            FrameCap.BindConfig(Config);
 
             // Sliders change values often, so the file is written on mouse release, not on every change.
             Config.SaveOnConfigSet = false;
@@ -147,6 +148,7 @@ namespace Pathologic2WorldTuner
 
         private void Update()
         {
+            FrameCap.Tick();
             bool menuWasOpen = Menu.IsOpen;
             if (IsPressed(MenuKey.Value))
             {
