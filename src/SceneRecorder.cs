@@ -394,7 +394,10 @@ namespace Pathologic2WorldTuner
             lastGc = GC.CollectionCount(0);
             lastCleanup = MemoryTweaks.CleanupRunning;
             nextFlush = Time.unscaledTime + 5f;
-            nextSummary = Time.unscaledTime + 30f;
+            // The first summary 1 s in, not 30 s: writing it the first time (compiling that code, creating the files) took
+            // ~7 ms on the main thread, which showed up as a script hitch at ~28 s of every recording. The first seconds
+            // are left out of the analysis anyway.
+            nextSummary = Time.unscaledTime + 1f;
             cur.Reset(Time.frameCount);
             prev.Reset(-1);
             instance.enabled = true;
