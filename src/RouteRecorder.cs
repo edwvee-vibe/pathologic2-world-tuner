@@ -33,7 +33,7 @@ namespace Pathologic2WorldTuner
     /// </summary>
     internal sealed class RouteRecorder : MonoBehaviour
     {
-        internal static ConfigEntry<bool> AutoReplay, RecordLoadsWithReplay;
+        internal static ConfigEntry<bool> AutoReplay, RecordLoadsWithReplay, ThereAndBack;
         internal static ConfigEntry<float> AutoReplayDelay;
         internal static ConfigEntry<KeyboardShortcut> RecordKey, ReplayKey;
 
@@ -71,6 +71,9 @@ namespace Pathologic2WorldTuner
                 "the newest recorded route once (with the load recorder if RecordLoadsWithReplay). Writes 'Route: replay finished' " +
                 "to LogOutput.log at the end.");
             AutoReplayDelay = cfg.Bind("Route", "AutoReplayDelay", 5f, "Seconds to wait before the automatic playback.");
+            ThereAndBack = cfg.Bind("Route", "ThereAndBack", false,
+                "Play the route to its end and then back the same way to its start (facing the other way), e.g. to see scenes " +
+                "loaded again on the way back.");
             RecordKey = cfg.Bind("Route", "RecordKey", new KeyboardShortcut(KeyCode.F11), "Start / stop recording the route.");
             ReplayKey = cfg.Bind("Route", "ReplayKey", new KeyboardShortcut(KeyCode.F11, KeyCode.LeftShift),
                 "Play the newest route / stop the playback.");
@@ -270,6 +273,17 @@ namespace Pathologic2WorldTuner
                 {
                     T = P(p[0]), X = P(p[1]), Y = P(p[2]), Z = P(p[3]), Yaw = P(p[4]), Pitch = P(p[5])
                 });
+            }
+            if (ThereAndBack.Value && points.Count >= 2)
+            {
+                float end = points[points.Count - 1].T;
+                for (int i = points.Count - 2; i >= 0; i--)
+                {
+                    Point q = points[i];
+                    q.T = 2f * end - q.T;
+                    q.Yaw = q.Yaw + 180f;
+                    points.Add(q);
+                }
             }
         }
 

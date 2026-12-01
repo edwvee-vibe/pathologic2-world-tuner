@@ -75,6 +75,7 @@ namespace Pathologic2WorldTuner
             ScreenFx.BindConfig(Config);
             SceneRecorder.BindConfig(Config);
             RouteRecorder.BindConfig(Config);
+            CoroutineProbe.BindConfig(Config);
 
             // Sliders change values often, so the file is written on mouse release, not on every change.
             Config.SaveOnConfigSet = false;
@@ -86,6 +87,7 @@ namespace Pathologic2WorldTuner
             TryPatch(harmony, typeof(FogPatches), "fog / volumetric light");
             TryPatch(harmony, typeof(DistancePatches), "quality settings");
             TryPatch(harmony, typeof(TimePatches), "time of day (save guard)");
+            CoroutineProbe.Install(harmony);
             RunStopSmoothing.Refresh();
             ScreenFx.Refresh();
             try
