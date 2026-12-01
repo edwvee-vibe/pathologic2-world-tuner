@@ -599,9 +599,6 @@ namespace Pathologic2WorldTuner
             StreamingRow("Landmark buildings", DistanceTweaks.Landmarks, 6f, LoaderKind.Landmarks);
             StreamingRow("Districts", DistanceTweaks.Districts, 4f, LoaderKind.Districts);
             FloatRow("Load while indoors", DistanceTweaks.IndoorLoad, 0.5f, 3f, 0.05f, Mode.Scale, 1f, v => $"x{v:0.00}", null, true);
-            FloatRow("Unload margin", DistanceTweaks.UnloadMargin, 0f, 400f, 5f, Mode.Scale, 0f, v => $"+{v:0} m", null, true);
-            GUILayout.Label("Unload margin: scenes are unloaded this much farther than they are loaded, so walking back and forth " +
-                            "does not load them again (and hitch) each time. More scenes stay in memory.", hintStyle);
             float maxScale = Mathf.Max(DistanceTweaks.Houses.Value, DistanceTweaks.Landmarks.Value);
             GUILayout.Label("Applied when the slider is released. Higher values load more houses at once: more CPU and memory, " +
                             "hitches while walking. Houses x2-3 is a reasonable start.", maxScale > 3.01f ? warnStyle : hintStyle);

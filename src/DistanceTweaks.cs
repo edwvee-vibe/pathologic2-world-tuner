@@ -33,7 +33,7 @@ namespace Pathologic2WorldTuner
         internal static ConfigEntry<float> Objects, Decals, Interiors, KeyBuildings, TerrainLayer, FarClip;
         internal static ConfigEntry<bool> DecalsSameAsObjects;
         // Streaming
-        internal static ConfigEntry<float> Houses, Landmarks, Districts, IndoorLoad, UnloadMargin;
+        internal static ConfigEntry<float> Houses, Landmarks, Districts, IndoorLoad;
         // Detail
         internal static ConfigEntry<float> LodBias, ShadowDistance, GrassScale, GroundTexture, TerrainError, ReflectionCulling;
 
@@ -68,11 +68,6 @@ namespace Pathologic2WorldTuner
                 "Multiplier for whole districts (LoadByDistanceFromShapeOfRegion and LoadByDistanceOfRegion, 48 objects, 10-250 m).");
             IndoorLoad = Bind(cfg, s, "IndoorLoad", 1f, 0.5f, 3f,
                 "Multiplier of the load distance used while the player is indoors (never above the outdoor load distance).");
-            UnloadMargin = Bind(cfg, s, "UnloadMargin", 0f, 0f, 400f,
-                "Meters added to the unload distance of houses, landmarks and districts (the load distance stays). The game unloads " +
-                "a scene 5-10 m beyond where it loads it, so walking back and forth near that line loads it again with the same " +
-                "hitch; in recorded walks half of the scenes loaded again were reloaded within 92 m of where they had been " +
-                "unloaded. A margin keeps them loaded for longer: fewer loading hitches, more scenes in memory at once. 0 = as in the game.");
 
             LodBias = Bind(cfg, d, "LodBias", -1f, -1f, 8f,
                 "QualitySettings.lodBias: higher = detailed LODs farther away. -1 = the game setting \"Level of details\" (up to 2).");
@@ -385,7 +380,7 @@ namespace Pathologic2WorldTuner
 
         private static bool StreamingDefault =>
             Math.Abs(Houses.Value - 1f) < 0.0001f && Math.Abs(Landmarks.Value - 1f) < 0.0001f &&
-            Math.Abs(Districts.Value - 1f) < 0.0001f && Math.Abs(IndoorLoad.Value - 1f) < 0.0001f && UnloadMargin.Value < 0.01f;
+            Math.Abs(Districts.Value - 1f) < 0.0001f && Math.Abs(IndoorLoad.Value - 1f) < 0.0001f;
 
         private static bool DetailDefault =>
             Math.Abs(GrassScale.Value - 1f) < 0.0001f && GroundTexture.Value < 0f && TerrainError.Value < 0f && ReflectionCulling.Value < 0f;
@@ -653,7 +648,6 @@ namespace Pathologic2WorldTuner
                 {
                     unload = info.Unload;
                 }
-                unload += UnloadMargin.Value;
                 bool any = false;
                 any |= SetFloat(f.Load, info.Component, load);
                 any |= SetFloat(f.Unload, info.Component, unload);
@@ -676,7 +670,7 @@ namespace Pathologic2WorldTuner
             if (changed > 0)
             {
                 Plugin.Log.LogInfo($"Streaming distances set on {changed} loaders (houses x{Houses.Value:0.##}, landmarks x{Landmarks.Value:0.##}, " +
-                                   $"districts x{Districts.Value:0.##}, indoor x{IndoorLoad.Value:0.##}, unload margin {UnloadMargin.Value:0} m)");
+                                   $"districts x{Districts.Value:0.##}, indoor x{IndoorLoad.Value:0.##})");
             }
         }
 
