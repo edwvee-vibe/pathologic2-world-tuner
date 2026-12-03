@@ -777,6 +777,7 @@ namespace Pathologic2WorldTuner
                             "brackets) stays lower. Both reset when a save is loaded; the speed is not saved.", hintStyle);
 
             DrawPhysicsRate();
+            DrawUpdateRates();
 
             // --- player movement
             GUILayout.Space(10);
@@ -797,6 +798,13 @@ namespace Pathologic2WorldTuner
                 Plugin.RequestSave();
             }
             GUILayout.EndHorizontal();
+            bool auto = GUILayout.Toggle(PlayerSpeed.AutoPhysics.Value,
+                $" Faster than the game: physics at {PlayerSpeed.AutoPhysicsHz:0} Hz; all back to the game's: the game's physics rate");
+            if (auto != PlayerSpeed.AutoPhysics.Value)
+            {
+                PlayerSpeed.AutoPhysics.Value = auto;
+                Plugin.RequestSave();
+            }
             FloatRow("Walk", PlayerSpeed.Walk, 0.2f, 30f, 0.05f, Mode.AbsoluteLog, PlayerSpeed.Game(0, 2f), MetersPerSecond);
             FloatRow("Walk backwards", PlayerSpeed.WalkBack, 0.2f, 30f, 0.05f, Mode.AbsoluteLog, PlayerSpeed.Game(1, 1.5f), MetersPerSecond);
             FloatRow("Run", PlayerSpeed.Run, 0.2f, 30f, 0.05f, Mode.AbsoluteLog, PlayerSpeed.Game(2, 5f), MetersPerSecond);
@@ -809,6 +817,9 @@ namespace Pathologic2WorldTuner
             FloatRow("Landing camera push", LandingPush.Scale, 0f, 2f, 0.05f, Mode.Scale, 1f, v => v <= 0f ? "none" : $"x{v:0.00}");
             GUILayout.Label("Saved and applied on every start. Running is also scaled by the game's own run modifier (tiredness and the like). " +
                             "\"With a weapon out\" scales all nine combat speeds (forward, backward, strafe; normal, sneaking, running). " +
+                            "The player moves in physics steps, so a fast player moves in visible jumps at the game's 30 Hz: the " +
+                            "check box raises the physics rate to 120 Hz (a higher rate set by hand is kept) and puts the game's " +
+                            "back when every value here is the game's again (only if it is still 120 Hz). " +
                             "Run stop smoothing: when running stops (Shift released or stamina run out) the game drops to walking speed " +
                             "at once and the view jerks; this slows down over the set time instead. Landing camera push: the short " +
                             "field-of-view kick the game plays on every landing after a jump (the landing sound stays).", hintStyle);
@@ -860,6 +871,47 @@ namespace Pathologic2WorldTuner
                             "rate, and game speed multiplies the steps per frame. Ragdolls and combat were tuned for 30 Hz. Saved and applied " +
                             "on every start; with Game selected the mod does not touch the value at all.", hintStyle);
         }
+
+        private static void DrawUpdateRates()
+        {
+            GUILayout.Space(10);
+            GUILayout.Label("Update rates (smoothness)", headerStyle);
+            foreach (UpdateRates.Rate r in UpdateRates.All)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(r.Title, GUILayout.Width(LabelWidth));
+                float value = r.Entry.Value;
+                RateButton(r, -1f, $"Game ({PerSecond(r.Game)})", value < 0f);
+                RateButton(r, 0f, "Every frame", value == 0f);
+                foreach (float hz in new[] { 120f, 90f, 60f, 30f, 10f })
+                {
+                    float delay = 1f / hz;
+                    RateButton(r, delay, $"{hz:0}/s", value > 0f && Math.Abs(value - delay) < 0.0005f);
+                }
+                GUILayout.FlexibleSpace();
+                GUILayout.EndHorizontal();
+            }
+            if (UpdateRates.LateCatchUp.Frames > 0)
+            {
+                GUILayout.Label($"Hitch frames made up for so far: {UpdateRates.LateCatchUp.Frames}.", hintStyle);
+            }
+            GUILayout.Label("The game moves these less often than the picture: the sun (and all sun shadows) 5 times a second, a " +
+                            "weather change 5 times a second, each bird of the random flocks 30 times a second, so at a high " +
+                            "frame rate they step. \"Every frame\" removes the limit: the sun costs next to nothing, weather only " +
+                            "while it is changing, birds a little CPU time (about 500 of them). With \"Every frame\" the sun and the " +
+                            "weather are also updated in frames the game skips as hitches. Saved and applied in every game session.", hintStyle);
+        }
+
+        private static void RateButton(UpdateRates.Rate r, float value, string label, bool on)
+        {
+            if (GUILayout.Button(label, on ? selectedButton : GUI.skin.button) && !on)
+            {
+                r.Entry.Value = value;
+                Plugin.RequestSave();
+            }
+        }
+
+        private static string PerSecond(float delay) => delay <= 0f ? "every frame" : $"{1f / delay:0.#}/s";
 
         // ------------------------------------------------------------ controls
 

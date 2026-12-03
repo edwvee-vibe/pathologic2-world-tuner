@@ -13,6 +13,10 @@ namespace Pathologic2WorldTuner
     internal static class PlayerSpeed
     {
         internal static ConfigEntry<float> Walk, WalkBack, Run, RunBack, Sneak, Jump, Gravity, Fight;
+        internal static ConfigEntry<bool> AutoPhysics;
+
+        /// <summary>The physics rate set while the player is faster than in the game.</summary>
+        internal const float AutoPhysicsHz = 120f;
 
         private static InputSettingsData data;
         private static float[] original;
@@ -32,6 +36,11 @@ namespace Pathologic2WorldTuner
                 "Multiplier of all movement speeds with a weapon or fists out (forward, backward, strafe; normal, sneaking, running). 1 = as in the game.",
                 new AcceptableValueRange<float>(0.25f, 4f)));
             Fight.SettingChanged += (o, e) => { dirty = true; Apply(); };
+            AutoPhysics = cfg.Bind(s, "AutoPhysicsRate", true,
+                "When any movement speed (walk, run, backwards, sneak, with a weapon out) is set above the game's, raise the physics " +
+                "rate to 120 Hz: the player moves in physics steps, and at 30 Hz a fast player moves in visible jumps. When all " +
+                "player values are back to the game's, put the game's physics rate back (only if it is still 120 Hz).");
+            AutoPhysics.SettingChanged += (o, e) => { if (AutoPhysics.Value) { dirty = true; Apply(); } };
         }
 
         private static ConfigEntry<float> Bind(ConfigFile cfg, string section, string key, float def, float max, string description)
@@ -121,6 +130,40 @@ namespace Pathologic2WorldTuner
             data.FightForwardRunSpeed = original[13] * k;
             data.FightBackwardRunSpeed = original[14] * k;
             data.FightStrafeRunSpeed = original[15] * k;
+            AutoPhysicsRate();
+        }
+
+        /// <summary>
+        /// Physics rate follows the speeds: faster than the game -> at least 120 Hz; everything back to the game's -> the game's
+        /// rate, unless the physics rate was changed by hand meanwhile (only exactly 120 Hz is put back).
+        /// </summary>
+        private static void AutoPhysicsRate()
+        {
+            if (!AutoPhysics.Value)
+            {
+                return;
+            }
+            const float eps = 0.001f;
+            bool faster = Value(Walk, 0) > original[0] + eps || Value(WalkBack, 1) > original[1] + eps ||
+                          Value(Run, 2) > original[2] + eps || Value(RunBack, 3) > original[3] + eps ||
+                          Value(Sneak, 4) > original[4] + eps || Fight.Value > 1f + eps;
+            float rate = PhysicsRate.Rate.Value;
+            if (faster)
+            {
+                float hz = rate < 0f ? PhysicsRate.GameHz : rate;
+                if (hz < AutoPhysicsHz - 0.01f)
+                {
+                    PhysicsRate.Rate.Value = AutoPhysicsHz;
+                    Plugin.RequestSave();
+                    Plugin.Log.LogInfo($"Player speeds: faster than the game, physics rate raised to {AutoPhysicsHz:0} Hz");
+                }
+            }
+            else if (AllDefault && Math.Abs(rate - AutoPhysicsHz) < 0.01f)
+            {
+                PhysicsRate.Rate.Value = -1f;
+                Plugin.RequestSave();
+                Plugin.Log.LogInfo("Player speeds: back to the game's, physics rate back to the game's");
+            }
         }
 
         private static float Value(ConfigEntry<float> e, int index)

@@ -19,7 +19,7 @@ namespace Pathologic2WorldTuner
     {
         public const string Guid = "pathologic2.worldtuner";
         public const string Name = "Pathologic 2 World Tuner";
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
 
         internal static ManualLogSource Log;
         internal static ConfigFile Cfg;
@@ -37,7 +37,7 @@ namespace Pathologic2WorldTuner
         private static readonly Action FogTick = FogTweaks.Tick, DistanceTick = DistanceTweaks.Tick, TimeTick = TimeTweaks.Tick,
             SpeedTick = PlayerSpeed.Tick, DistanceFrame = DistanceTweaks.FrameTick, TimeFrame = TimeTweaks.FrameTick,
             FreezeFrame = NpcFreeze.Tick, FreeCameraTick = FreeCamera.Tick, MemoryTick = MemoryTweaks.Tick,
-            SkyTick = SkyTweaks.Tick, SkyFrame = SkyTweaks.FrameTick, LifeTick = LifeTweaks.Tick, LoadingTick = LoadingTweaks.Tick, PlagueTick = PlagueTweaks.Tick, PlagueFrame = PlagueTweaks.FrameTick, ShaderTimeFrame = FrozenShaderTime.FrameTick,
+            SkyTick = SkyTweaks.Tick, SkyFrame = SkyTweaks.FrameTick, LifeTick = LifeTweaks.Tick, LoadingTick = LoadingTweaks.Tick, RatesTick = UpdateRates.Tick, PlagueTick = PlagueTweaks.Tick, PlagueFrame = PlagueTweaks.FrameTick, ShaderTimeFrame = FrozenShaderTime.FrameTick,
             FreeCameraRestore = FreeCamera.WatchRestore, LightProbesFrame = LightProbeRebuild.FrameTick;
         private PhysicsMeter meter;
         private HitchMonitor monitor;
@@ -71,6 +71,7 @@ namespace Pathologic2WorldTuner
             RunStopSmoothing.BindConfig(Config);
             LandingPush.BindConfig(Config);
             LoadingTweaks.BindConfig(Config);
+            UpdateRates.BindConfig(Config);
             PlagueTweaks.BindConfig(Config);
             ScreenFx.BindConfig(Config);
             SceneRecorder.BindConfig(Config);
@@ -135,6 +136,7 @@ namespace Pathologic2WorldTuner
             monitor.enabled = false;
             SceneRecorder.Attach(gameObject); // enabled only while recording
             RouteRecorder.Attach(gameObject);
+            UpdateRates.Attach(gameObject); // enabled only while the sun or the weather runs every frame
 
             Log.LogInfo($"{Name} {Version}: MenuKey={MenuKey.Value}, Fog.Mode={FogTweaks.Mode.Value}");
             if (MenuOpenOnStart.Value)
@@ -211,6 +213,7 @@ namespace Pathologic2WorldTuner
                 SafeTick("sky", SkyTick);
                 SafeTick("life", LifeTick);
                 SafeTick("loading", LoadingTick);
+                SafeTick("update rates", RatesTick);
                 SafeTick("plague", PlagueTick);
                 if (FreeCamera.Active)
                 {

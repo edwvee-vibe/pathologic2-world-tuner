@@ -44,7 +44,9 @@ Everything is changed in memory at runtime. The mod does not modify game files, 
 - **Memory & loading**: hitch monitor, a recorder of what the game loads while you walk, the game's memory cleanup, garbage collector, loading and texture streaming.
 - **Route recording and playback** (**F11** / **Shift+F11**): the same walk, with doors, again and again, optionally
   with the load recorder and as unattended runs that load a save by themselves.
-- Also: **time of day**, **physics rate** (30 Hz in the game, 5-1000 Hz), player movement speeds, a smoother stop when
+- Also: **time of day**, **physics rate** (30 Hz in the game, 5-1000 Hz), **update rates** (the sun and its shadows,
+  weather changes and birds move every frame instead of 5/5/30 times a second), player movement speeds (faster than the game
+  switches physics to 120 Hz, on by default), a smoother stop when
   running ends (off by default) and no field-of-view kick on landing after a jump (removed by default).
 
 **Presets** on the Fog, Distance, Sky, Life & Lights, Memory & Loading tabs and for the image: a drop-down with
@@ -62,7 +64,7 @@ Any preset except *Game* can be deleted (built-in ones are hidden and come back 
 2. Extract `Pathologic2WorldTuner-<version>.zip` into the game folder (or build it from source, see below). The plugin
    ends up in `BepInEx\plugins\pathologic2-world-tuner\Pathologic2WorldTuner.dll`.
 3. Start the game. `BepInEx\LogOutput.log` should contain a line like
-   `Pathologic 2 World Tuner 1.1.0: MenuKey=F6, Fog.Mode=Global`.
+   `Pathologic 2 World Tuner 1.2.0: MenuKey=F6, Fog.Mode=Global`.
 
 To uninstall, delete the `BepInEx\plugins\pathologic2-world-tuner` folder.
 
@@ -305,11 +307,35 @@ per second grows with the rate, and game speed multiplies the number of steps pe
 window shows the measured steps per frame and the time the physics part of the frame takes. With **Game** selected the
 mod does not touch the value at all. Ragdolls and combat were tuned for 30 Hz.
 
+### Update rates
+
+Some visible things are moved less often than the picture is drawn, by the game's throttled updaters (delays from
+`ExternalOptimizationSettings.xml`):
+
+| Row | In the game | What steps |
+|---|---|---|
+| Sun and sun shadows | 5 times a second (`EnvironmentUpdateDelay` 0.2) | the sun, the moon and every shadow they cast; also where the rain and falling leaves are centred |
+| Weather changes | 5 times a second (`WeatherUpdateDelay` 0.2) | fog, clouds and sky colours while one weather blends into another |
+| Bird flight | 30 times a second per bird (`FlockMoveDelay` 0.033) | the random flocks over the town |
+
+Each row: **Game**, **Every frame** (the default), or 120/90/60/30/10 times a second. *Every frame* costs next to nothing for the sun, something
+only during weather changes, and a little CPU time for the birds (about 500 of them). With *Every frame* the mod also
+updates the sun and the weather in frames the game skips because it marks them as hitches (asset or AI loading).
+Saved and applied in every game session; with **Game** the game's value is put back.
+
+### Player movement speed
+
+Walk, run, backwards, sneak, jump, gravity and a multiplier for the speeds with a weapon out; all only for the player.
+The player moves in physics steps, so at the game's 30 Hz a fast player moves in visible jumps. With the check box
+(on by default), setting any movement speed above the game's raises the physics rate to 120 Hz (a higher rate set by
+hand is kept); when every value is back to the game's, the game's physics rate is put back, but only if it is still
+120 Hz.
+
 ### Config
 
 `BepInEx\config\pathologic2.worldtuner.cfg`: sections `General` (window key, input blocking), `Weather`, `Fog`
 (`Mode`, `KeepVolumetricLight`), `Fog.Global`, `Fog.<weather>`, `Fog.Advanced`, `Distance.Rendering`,
-`Distance.Streaming`, `Distance.Detail`, `Player`, `Physics` (`Rate`), `Photo`, `Image`, `Memory`, `Loading`, `Monitor`,
+`Distance.Streaming`, `Distance.Detail`, `Player` (with `AutoPhysicsRate`), `Physics` (`Rate`), `UpdateRates`, `Photo`, `Image`, `Memory`, `Loading`, `Monitor`,
 `Sky.Clouds`, `Sky.Day`, `Sky.Night`, `Sky.Bodies`, `Sky.Colors`, `Sky.Elements`, `Sky.Place`, `Sky.Wetness`, `Life`, `Lantern`,
 `Plague` (infected districts), `Presets` (deleted built-in presets, first-start flag), `LightProbes` (interior lighting),
 `Recorder`, `Route`, `Debug` (diagnostics, all off: `ProfileCoroutines`, `ProfileUpdates`, `ProfileActivation` log slow
@@ -346,6 +372,11 @@ multipliers. Edit the file with the game closed (or use the window).
   `NavigationComponent.TeleportTo`, as the developers' map teleport.
 - Time: `TimeService.SolarTime` and `SolarTimeFactor`; `TimeService.Save` is wrapped to write the game's values.
 - Physics rate: `Time.fixedDeltaTime`, written once when the setting changes (the game never sets it).
+- Update rates: the delay inside `UpdateService.EnvironmentUpdater`, `WeatherUpdater` (`DelayUpdater.delay`) and
+  `FlockMoveUpdater` (`SmoothUpdater` → `ReduceUpdateProxy.delay`), written when the setting changes or a new updater
+  appears. A `DelayUpdater` skips frames with `OptimizationService.FrameHasSpike`; for those a component with execution
+  order 32000 (after the game's `Update`, before `TOD_Sky.LateUpdate`) calls `EnvironmentService.ComputeUpdate` /
+  `WeatherController.ComputeUpdate` itself, only while that row is set to every frame.
 - Free camera: `CameraService.Kind = Fly`; a prefix replaces `FlyCameraController.Update` while it is on (installed on
   entering, removed on leaving). The game does not control the player in Fly mode by itself; the mod
   leaves the game's input alone except Esc, which leaves the free camera (the pause menu would put Fly back on closing).
