@@ -19,7 +19,7 @@ namespace Pathologic2WorldTuner
     {
         public const string Guid = "pathologic2.worldtuner";
         public const string Name = "Pathologic 2 World Tuner";
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
 
         internal static ManualLogSource Log;
         internal static ConfigFile Cfg;
@@ -38,7 +38,7 @@ namespace Pathologic2WorldTuner
             SpeedTick = PlayerSpeed.Tick, DistanceFrame = DistanceTweaks.FrameTick, TimeFrame = TimeTweaks.FrameTick,
             FreezeFrame = NpcFreeze.Tick, FreeCameraTick = FreeCamera.Tick, MemoryTick = MemoryTweaks.Tick,
             SkyTick = SkyTweaks.Tick, SkyFrame = SkyTweaks.FrameTick, LifeTick = LifeTweaks.Tick, LoadingTick = LoadingTweaks.Tick, PlagueTick = PlagueTweaks.Tick, PlagueFrame = PlagueTweaks.FrameTick, ShaderTimeFrame = FrozenShaderTime.FrameTick,
-            FreeCameraRestore = FreeCamera.WatchRestore;
+            FreeCameraRestore = FreeCamera.WatchRestore, LightProbesFrame = LightProbeRebuild.FrameTick;
         private PhysicsMeter meter;
         private HitchMonitor monitor;
         private static string osdText;
@@ -79,6 +79,7 @@ namespace Pathologic2WorldTuner
             UpdateProbe.BindConfig(Config);
             ActivationProbe.BindConfig(Config);
             FrameCap.BindConfig(Config);
+            LightProbeRebuild.BindConfig(Config);
 
             // Sliders change values often, so the file is written on mouse release, not on every change.
             Config.SaveOnConfigSet = false;
@@ -93,6 +94,14 @@ namespace Pathologic2WorldTuner
             CoroutineProbe.Install(harmony);
             UpdateProbe.Install(harmony);
             ActivationProbe.Install(harmony);
+            try
+            {
+                LightProbeRebuild.Install();
+            }
+            catch (Exception e)
+            {
+                Log.LogError("Light probe rebuild: subscribing to LightProbes.needsRetetrahedralization failed: " + e);
+            }
             RunStopSmoothing.Refresh();
             ScreenFx.Refresh();
             try
@@ -209,6 +218,10 @@ namespace Pathologic2WorldTuner
                 }
             }
             SafeTick("distance (frame)", DistanceFrame);
+            if (LightProbeRebuild.Pending)
+            {
+                SafeTick("light probes", LightProbesFrame);
+            }
             SafeTick("time (frame)", TimeFrame);
             if (SkyTweaks.Wetness.Value == WetMode.Fixed)
             {

@@ -629,6 +629,28 @@ namespace Pathologic2WorldTuner
                 v => $"x{v:0.00}");
             GUILayout.Label("LOD bias: detailed models farther away. Terrain mesh error: lower is more detailed. " +
                             "Reflection distance: fraction of the draw distances used by puddle/water reflections.", hintStyle);
+            GUILayout.Space(8);
+
+            // --- light probes
+            GUILayout.Label("Interior lighting (light probes)", headerStyle);
+            BoolToggle(LightProbeRebuild.RebuildOnChange, " Rebuild light probes after every scene change (entering / leaving houses)");
+            BoolToggle(LightProbeRebuild.Async, " On a worker thread (no hitch; the old light for a few frames)");
+            BoolToggle(LightProbeRebuild.LogEvents, " Log changes and rebuild times");
+            GUILayout.BeginHorizontal();
+            string last = LightProbeRebuild.Rebuilds == 0 ? ""
+                : LightProbeRebuild.LastAsync
+                    ? $", last async {LightProbeRebuild.LastMs:0.0} ms / {LightProbeRebuild.LastFrames} frames (call {LightProbeRebuild.LastCallMs:0.00} ms)"
+                    : $", last sync {LightProbeRebuild.LastMs:0.0} ms";
+            GUILayout.Label($"Probes {LightProbeRebuild.ProbeCount()}, change events {LightProbeRebuild.Events}, rebuilds {LightProbeRebuild.Rebuilds}" +
+                            last + (LightProbeRebuild.Busy ? ", building..." : ""));
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Rebuild now", GUILayout.Width(130)))
+            {
+                LightProbeRebuild.Rebuild("button");
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Label("Unity does not rebuild the light probes of streamed scenes by itself, so props in houses (boards, crates, " +
+                            "furniture) can look flat-white. Larger streaming distances make it more frequent.", hintStyle);
         }
 
         private static void StreamingRow(string label, ConfigEntry<float> entry, float max, LoaderKind kind)

@@ -16,12 +16,21 @@ distance are set to the **Enhanced** presets; on a powerful computer the author 
 **Enough far**. **Game** on any tab brings back the game's values. The grey post-filter of low stamina is off by default
 (Screen Effects tab): low stamina is the norm in this game, so the effect only gets in the way of enjoying the picture.
 
-The mod also gives a better **free camera** (**F9**) than the developers' one.
+**It also fixes a lighting bug of the game itself: props in houses that look flat-white**, as if highlighted for
+interaction (boarded windows, crates, furniture). The game (on Unity 2022) never rebuilds the light probes of the house
+scenes it streams in, so interior props can get the light of some other place (in a test: railway carriages across the
+town). The mod rebuilds them on a worker thread when you enter or leave a house: it costs a few hundredths of a
+millisecond on the main thread. On by default. Longer draw distances make the bug more likely, as more scenes with light
+probes get loaded from the street. See *Interior lighting* below.
+
+The mod also gives a better **free camera** (**F9**) than the developers' one, and can **record a walk and play it
+back** (**F11** / **Shift+F11**) for repeatable comparisons of settings.
 
 Everything is changed in memory at runtime. The mod does not modify game files, and saves stay clean.
 
 ## Features
 
+- **Interior lighting fix**: flat-white props in houses (the game's light probes are rebuilt on entering a house). On by default.
 - **Fog**: density, start distance, height fog level and sky haze, one setting for every weather or a separate one for
   each weather; volumetric light can be kept as in the game; compensation for infected districts.
 - **Draw distance**: how far objects, trees and people are drawn, how far real houses and districts are loaded,
@@ -33,6 +42,8 @@ Everything is changed in memory at runtime. The mod does not modify game files, 
   the camera, depth of field, the engine's colour filters (exposure, contrast, saturation, white balance, bloom,
   vignette, chromatic aberration and more).
 - **Memory & loading**: hitch monitor, a recorder of what the game loads while you walk, the game's memory cleanup, garbage collector, loading and texture streaming.
+- **Route recording and playback** (**F11** / **Shift+F11**): the same walk, with doors, again and again, optionally
+  with the load recorder and as unattended runs that load a save by themselves.
 - Also: **time of day**, **physics rate** (30 Hz in the game, 5-1000 Hz), player movement speeds, a smoother stop when
   running ends (off by default) and no field-of-view kick on landing after a jump (removed by default).
 
@@ -51,7 +62,7 @@ Any preset except *Game* can be deleted (built-in ones are hidden and come back 
 2. Extract `Pathologic2WorldTuner-<version>.zip` into the game folder (or build it from source, see below). The plugin
    ends up in `BepInEx\plugins\pathologic2-world-tuner\Pathologic2WorldTuner.dll`.
 3. Start the game. `BepInEx\LogOutput.log` should contain a line like
-   `Pathologic 2 World Tuner 1.0.0: MenuKey=F6, Fog.Mode=Global`.
+   `Pathologic 2 World Tuner 1.1.0: MenuKey=F6, Fog.Mode=Global`.
 
 To uninstall, delete the `BepInEx\plugins\pathologic2-world-tuner` folder.
 
@@ -111,6 +122,23 @@ What limits the view in Pathologic 2 is not the LOD setting:
 Presets **Game / Enhanced / Enough far / Max** set the whole tab at once (*Max*: every slider at its maximum, very
 heavy). Streaming sliders apply when released: larger values
 load more houses at once, which costs CPU time and memory and causes hitches while walking. Start with Houses x2–3.
+
+### Interior lighting
+
+At the bottom of the Distance tab. Props in houses that are not baked into the lightmaps (boarded windows, crates,
+furniture, small things) are lit by the light probes of the house scene. When a scene is loaded additively, Unity 2022
+does not rebuild the probe set by itself: it raises `LightProbes.needsRetetrahedralization` and waits for the game to
+call `LightProbes.Tetrahedralize`, which Pathologic 2 never does. So the props keep the probes of whatever scene was built
+last, somewhere else in the town, and look flat-white. Only interiors have light probes (the streets have none), and
+interiors load through their doors, so this happens on entering a house.
+
+- *Rebuild light probes after every scene change* (`[LightProbes] RebuildOnChange`, on): rebuild in every frame in which
+  a scene with light probes was loaded or unloaded, in practice on entering or leaving a house.
+- *On a worker thread* (`Async`, on): `TetrahedralizeAsync`. Measured: about 19 ms in the background for ~2000 probes of
+  a house, 0.05 ms on the main thread; for 2-3 frames after the door the props keep the old light (not visible in tests).
+  Off: synchronous, about 13 ms on the main thread on each entry.
+- *Rebuild now* does it once; the window shows the probe count and the last rebuild time. `LogEvents` writes every
+  rebuild to `LogOutput.log` (`Light probes rebuilt (...): 1889 probes, async: ready after 18.5 ms / 2 frame(s) ...`).
 
 ### Weather
 
@@ -217,6 +245,10 @@ The author has not noticed a clear effect from these settings.
     binding time, unload frame, the number of objects, renderers and scripts, and what it brought into memory that
     was not there before (textures, meshes, materials, shader variants, sounds, with sizes). Written every 30 s and on stop.
   - `scripts.csv`: the scripts in each scene. `resources.csv`: resources the game asked for, with counts.
+  - `systems.csv`: the game's own update systems by type, with their time; `components.csv`: wake-up time
+    (`Awake`/`OnEnable`/`Start`) of the game's components in district scenes.
+  - `render.csv`: the engine's render counters per frame (set-pass calls, batches, draw calls, visible skinned meshes,
+    shadow casters, triangles, texture mips waiting to load).
 
   The hooks exist only while recording. Splitting frames into steps adds about 0.2 ms per frame (a marker before
   each step). Listing a scene's assets takes a few ms, a few frames after the scene appears. That time has its own
@@ -233,6 +265,30 @@ The author has not noticed a clear effect from these settings.
   and GPU upload time and buffer are there too, but hardly matter here: a house scene loads in 0.02-0.03 s.
 - **Texture streaming**: the budget for streamed textures and how far textures may be lowered to fit it, with the
   memory the textures want now.
+
+### Route recording and playback
+
+For comparing settings on exactly the same walk. No window: keys and the config section `[Route]`.
+
+- **F11** starts and stops recording. Every frame the player's position, facing and camera pitch go to
+  `BepInEx\WorldTunerRoutes\route_<date_time>.csv`; entering and leaving houses and opening doors (the game's E on a
+  door) go to `route_<date_time>.doors.csv` next to it.
+- **Shift+F11** plays the newest route back (by file time, so a copied or trimmed route becomes the one played) or stops
+  it. The player is moved along the recorded points (the game's own walking, gravity and falling are skipped meanwhile),
+  and at the recorded moments the same doors are used, so houses load as when you walked. If the player is more than
+  30 m from the start, they are teleported there first (saves are always inside houses). Dialogs, looting and fights are
+  not recorded.
+- `ThereAndBack`: play to the end and back the same way, with the doors in reverse.
+- `RecordLoadsWithReplay` (on): the load recorder (Memory & Loading) runs together with the playback and stops 2 s
+  after its end.
+- Unattended runs: `AutoLoadSave` (a save folder name or its beginning, e.g. `11-11-01`) loads that save from the main
+  menu after `AutoLoadSaveDelay` s; `AutoReplay` plays the newest route `AutoReplayDelay` s after the player can move;
+  `AutoReplayRuns` repeats it, reloading the same save in the running game; `AutoReplayImmortal` and
+  `AutoReplayGameHour` make the player immortal and move the game time forward. The end is written to `LogOutput.log`
+  (`Route: all N runs done`), so a script can wait for it and close the game.
+
+A route is a sequence of positions: if the game goes somewhere else (a cutscene, a dialog), the playback waits and then
+catches up by time. Use the same save the route was recorded from.
 
 ### Time of day
 
@@ -255,7 +311,9 @@ mod does not touch the value at all. Ragdolls and combat were tuned for 30 Hz.
 (`Mode`, `KeepVolumetricLight`), `Fog.Global`, `Fog.<weather>`, `Fog.Advanced`, `Distance.Rendering`,
 `Distance.Streaming`, `Distance.Detail`, `Player`, `Physics` (`Rate`), `Photo`, `Image`, `Memory`, `Loading`, `Monitor`,
 `Sky.Clouds`, `Sky.Day`, `Sky.Night`, `Sky.Bodies`, `Sky.Colors`, `Sky.Elements`, `Sky.Place`, `Sky.Wetness`, `Life`, `Lantern`,
-`Plague` (infected districts), `Presets` (deleted built-in presets, first-start flag). In the file, `-1` means "as in the game" for absolute values and `1` for
+`Plague` (infected districts), `Presets` (deleted built-in presets, first-start flag), `LightProbes` (interior lighting),
+`Recorder`, `Route`, `Debug` (diagnostics, all off: `ProfileCoroutines`, `ProfileUpdates`, `ProfileActivation` log slow
+coroutines, `Update`s and component wake-ups of the game and of plugins; `FrameRateCap`). In the file, `-1` means "as in the game" for absolute values and `1` for
 multipliers. Edit the file with the game closed (or use the window).
 
 ## How it works
@@ -280,6 +338,12 @@ multipliers. Edit the file with the game closed (or use the window).
   `unloadDistance`, `loadIndoorDistance` of the `LoadByDistance*` components (rescanned after scene loads);
   `QualitySettings.lodBias/shadowDistance` (re-applied after the game's settings are applied); `_DrawDistance` of the grass
   materials; `Terrain.basemapDistance/heightmapPixelError`; `PlanarReflectionCapture.RelativeWorldCullingDistance`.
+- Interior lighting: `LightProbes.needsRetetrahedralization` → `LightProbes.TetrahedralizeAsync` (or `Tetrahedralize`)
+  once per frame; completion from `LightProbes.tetrahedralizationCompleted`.
+- Routes: a prefix on `FirstPersonCameraController.Update` places the player and the camera pitch, a prefix on
+  `PlayerMoveController.FixedUpdate` skips the game's walking; doors through `InteractableComponent.BeginInteract`
+  (recorded by a prefix, replayed on the door the player looks at or on the entity with the recorded id); the teleport is
+  `NavigationComponent.TeleportTo`, as the developers' map teleport.
 - Time: `TimeService.SolarTime` and `SolarTimeFactor`; `TimeService.Save` is wrapped to write the game's values.
 - Physics rate: `Time.fixedDeltaTime`, written once when the setting changes (the game never sets it).
 - Free camera: `CameraService.Kind = Fly`; a prefix replaces `FlyCameraController.Update` while it is on (installed on
