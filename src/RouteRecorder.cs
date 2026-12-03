@@ -77,6 +77,7 @@ namespace Pathologic2WorldTuner
             RecordKey = cfg.Bind("Route", "RecordKey", new KeyboardShortcut(KeyCode.F11), "Start / stop recording the route.");
             ReplayKey = cfg.Bind("Route", "ReplayKey", new KeyboardShortcut(KeyCode.F11, KeyCode.LeftShift),
                 "Play the newest route / stop the playback.");
+            AutoRun.Bind(cfg);
             RecordLoadsWithReplay = cfg.Bind("Route", "RecordLoadsWithReplay", true,
                 "Start the load recorder (Memory & Loading) together with a route playback and stop it 2 s after the route ends.");
         }
@@ -105,6 +106,7 @@ namespace Pathologic2WorldTuner
             points.Clear();
             recordStart = Time.realtimeSinceStartup;
             Recording = true;
+            RouteDoors.BeginRecording(recordStart);
             Plugin.ShowMessage($"Recording the route: walk it, then press {RecordKey.Value} (or stop it in F6, Memory & Loading)");
         }
 
@@ -112,6 +114,7 @@ namespace Pathologic2WorldTuner
         {
             if (!Recording) return;
             Recording = false;
+            RouteDoors.EndRecording();
             if (points.Count < 2)
             {
                 Plugin.ShowMessage("Route: nothing recorded");
@@ -129,6 +132,7 @@ namespace Pathologic2WorldTuner
                       .Append(F(p.Yaw)).Append(',').Append(F(p.Pitch)).Append('\n');
                 }
                 File.WriteAllText(LastFile, sb.ToString(), new UTF8Encoding(false));
+                RouteDoors.Save(LastFile);
                 Plugin.Log.LogInfo($"Route: recorded {points.Count} points, {ReplayLength:0.0} s: {LastFile}");
                 Plugin.ShowMessage($"Route recorded: {ReplayLength:0} s, {Path.GetFileName(LastFile)}");
             }
@@ -228,7 +232,7 @@ namespace Pathologic2WorldTuner
             cursor = 0;
             replayStart = Time.realtimeSinceStartup;
             Replaying = true;
-            Plugin.Log.LogInfo($"Route: replay started, {Path.GetFileName(file)}, {ReplayLength:0.0} s, {points.Count} points; " +
+            Plugin.Log.LogInfo($"Route: replay started, {Path.GetFileName(file)}, {ReplayLength:0.0} s, {points.Count} points, {RouteDoors.Count} door interactions; " +
                                $"the player was {jump:0} m from the start");
             Plugin.ShowMessage($"Playing the route back ({ReplayLength:0} s)");
             return true;
@@ -264,6 +268,7 @@ namespace Pathologic2WorldTuner
         private static void Load(string file)
         {
             points.Clear();
+            RouteDoors.Load(file);
             string[] lines = File.ReadAllLines(file);
             for (int i = 1; i < lines.Length; i++)
             {
@@ -284,6 +289,7 @@ namespace Pathologic2WorldTuner
                     q.Yaw = q.Yaw + 180f;
                     points.Add(q);
                 }
+                RouteDoors.AppendWayBack(end);
             }
         }
 
@@ -296,6 +302,7 @@ namespace Pathologic2WorldTuner
             DateTime bestTime = DateTime.MinValue;
             foreach (string f in Directory.GetFiles(Dir, "route_*.csv"))
             {
+                if (f.EndsWith(".doors.csv", StringComparison.OrdinalIgnoreCase)) continue; // the doors of a route, not a route
                 DateTime t = File.GetLastWriteTimeUtc(f);
                 if (t > bestTime)
                 {
@@ -330,6 +337,7 @@ namespace Pathologic2WorldTuner
 
         private void Update()
         {
+            AutoRun.MenuTick();
             try
             {
                 // The shortcut with more modifier keys first: Shift+F11 also satisfies a plain F11 shortcut.
@@ -380,6 +388,11 @@ namespace Pathologic2WorldTuner
                 stopRecorderAt = -1f;
                 recorderStartedByReplay = false;
                 SceneRecorder.Stop();
+                if (autoDone && AutoRun.AfterRun())
+                {
+                    autoDone = false;
+                    controllableSince = -1f;
+                }
             }
             if (AutoReplay.Value && !autoDone && !Replaying && !Recording && !Teleporting)
             {
@@ -391,13 +404,20 @@ namespace Pathologic2WorldTuner
                 catch
                 {
                 }
-                if (!ready)
+                if (AutoRun.AwaitingReload)
+                {
+                    // the reload has not taken the old world away yet: wait until the player cannot move (loading screen)
+                    if (!ready) AutoRun.AwaitingReload = false;
+                    controllableSince = -1f;
+                }
+                else if (!ready)
                 {
                     controllableSince = -1f;
                 }
                 else if (controllableSince < 0f)
                 {
                     controllableSince = Time.realtimeSinceStartup;
+                    AutoRun.Prepare();
                 }
                 else if (Time.realtimeSinceStartup - controllableSince >= Mathf.Max(1f, AutoReplayDelay.Value))
                 {
@@ -455,6 +475,7 @@ namespace Pathologic2WorldTuner
                 StopReplay("stopped: the player is gone");
                 return;
             }
+            RouteDoors.Tick(Time.realtimeSinceStartup - replayStart);
             if (!Sample(Time.realtimeSinceStartup - replayStart, out Point s))
             {
                 StopReplay("finished");
