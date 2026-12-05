@@ -24,9 +24,9 @@ millisecond on the main thread. On by default. Longer draw distances make the bu
 probes get loaded from the street. See *Interior lighting* below.
 
 **It also fixes the near rain missing in parts of the town, especially in the steppe.** The game places each falling
-drop with a ray that hits only some objects (paving, porches, roofs), not the ground, so over bare ground the drops fall
-through it without a splash, and the rain shows only in patches. With the fix they land on the ground and on the landmarks
-too. On by default. See *Rain look* in *Weather* below.
+drop with a ray that hits only some objects (paving, porches, roofs), not the ground, so over bare ground the drops are
+put deep underground and are not seen at all, and the rain shows only in patches. With the fix they land on the ground
+and on the landmarks too. On by default. See *Rain look* in *Weather* below.
 
 The mod also gives a better **free camera** (**F9**) than the developers' one, and can **record a walk and play it
 back** (**F11** / **Shift+F11**) for repeatable comparisons of settings.
