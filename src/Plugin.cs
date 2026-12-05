@@ -19,7 +19,7 @@ namespace Pathologic2WorldTuner
     {
         public const string Guid = "pathologic2.worldtuner";
         public const string Name = "Pathologic 2 World Tuner";
-        public const string Version = "1.2.0";
+        public const string Version = "1.3.0";
 
         internal static ManualLogSource Log;
         internal static ConfigFile Cfg;
@@ -37,7 +37,7 @@ namespace Pathologic2WorldTuner
         private static readonly Action FogTick = FogTweaks.Tick, DistanceTick = DistanceTweaks.Tick, TimeTick = TimeTweaks.Tick,
             SpeedTick = PlayerSpeed.Tick, DistanceFrame = DistanceTweaks.FrameTick, TimeFrame = TimeTweaks.FrameTick,
             FreezeFrame = NpcFreeze.Tick, FreeCameraTick = FreeCamera.Tick, MemoryTick = MemoryTweaks.Tick,
-            SkyTick = SkyTweaks.Tick, SkyFrame = SkyTweaks.FrameTick, LifeTick = LifeTweaks.Tick, LoadingTick = LoadingTweaks.Tick, RatesTick = UpdateRates.Tick, PlagueTick = PlagueTweaks.Tick, PlagueFrame = PlagueTweaks.FrameTick, ShaderTimeFrame = FrozenShaderTime.FrameTick,
+            SkyTick = SkyTweaks.Tick, SkyFrame = SkyTweaks.FrameTick, LifeTick = LifeTweaks.Tick, LoadingTick = LoadingTweaks.Tick, RatesTick = UpdateRates.Tick, PlagueTick = PlagueTweaks.Tick, PlagueFrame = PlagueTweaks.FrameTick, RainTick = RainTweaks.Tick, ShaderTimeFrame = FrozenShaderTime.FrameTick,
             FreeCameraRestore = FreeCamera.WatchRestore, LightProbesFrame = LightProbeRebuild.FrameTick;
         private PhysicsMeter meter;
         private HitchMonitor monitor;
@@ -73,6 +73,7 @@ namespace Pathologic2WorldTuner
             LoadingTweaks.BindConfig(Config);
             UpdateRates.BindConfig(Config);
             PlagueTweaks.BindConfig(Config);
+            RainTweaks.BindConfig(Config);
             ScreenFx.BindConfig(Config);
             SceneRecorder.BindConfig(Config);
             RouteRecorder.BindConfig(Config);
@@ -92,6 +93,7 @@ namespace Pathologic2WorldTuner
             TryPatch(harmony, typeof(FogPatches), "fog / volumetric light");
             TryPatch(harmony, typeof(DistancePatches), "quality settings");
             TryPatch(harmony, typeof(TimePatches), "time of day (save guard)");
+            TryPatch(harmony, typeof(RainStartPatches), "rain look");
             CoroutineProbe.Install(harmony);
             UpdateProbe.Install(harmony);
             ActivationProbe.Install(harmony);
@@ -215,6 +217,7 @@ namespace Pathologic2WorldTuner
                 SafeTick("loading", LoadingTick);
                 SafeTick("update rates", RatesTick);
                 SafeTick("plague", PlagueTick);
+                SafeTick("rain", RainTick);
                 if (FreeCamera.Active)
                 {
                     SafeTick("free camera", FreeCameraTick);

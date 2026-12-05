@@ -23,6 +23,11 @@ town). The mod rebuilds them on a worker thread when you enter or leave a house:
 millisecond on the main thread. On by default. Longer draw distances make the bug more likely, as more scenes with light
 probes get loaded from the street. See *Interior lighting* below.
 
+**It also fixes the near rain missing in parts of the town, especially in the steppe.** The game places each falling
+drop with a ray that hits only some objects (paving, porches, roofs), not the ground, so over bare ground the drops fall
+through it without a splash, and the rain shows only in patches. With the fix they land on the ground and on the landmarks
+too. On by default. See *Rain look* in *Weather* below.
+
 The mod also gives a better **free camera** (**F9**) than the developers' one, and can **record a walk and play it
 back** (**F11** / **Shift+F11**) for repeatable comparisons of settings.
 
@@ -64,7 +69,7 @@ Any preset except *Game* can be deleted (built-in ones are hidden and come back 
 2. Extract `Pathologic2WorldTuner-<version>.zip` into the game folder (or build it from source, see below). The plugin
    ends up in `BepInEx\plugins\pathologic2-world-tuner\Pathologic2WorldTuner.dll`.
 3. Start the game. `BepInEx\LogOutput.log` should contain a line like
-   `Pathologic 2 World Tuner 1.2.0: MenuKey=F6, Fog.Mode=Global`.
+   `Pathologic 2 World Tuner 1.3.0: MenuKey=F6, Fog.Mode=Global`.
 
 To uninstall, delete the `BepInEx\plugins\pathologic2-world-tuner` folder.
 
@@ -83,6 +88,9 @@ main menu and in the town behaves somewhat differently, so judge a setting in th
 the game has no fog of its own for them. So there are settings to compensate: by default the fog goes back to the
 game's inside an infected district (fading in and out over 5 s) and the plague veil is a little stronger (x1.1); there
 are also ground fog there and multipliers of the plague particles and the veil.
+
+**Rain**: with a lighter fog the rain is also hard to see, as its far part shows mostly against the fog. Its settings are
+on the Weather tab (*Rain look*). The cheapest fix is to bring the far rain curtain as close to the player as it goes.
 
 Every weather has its own fog (density, start distance, height) and sky haze. Modes:
 
@@ -157,6 +165,16 @@ Below the layers:
   also blocks storms and district or cutscene weather and their weights. The weather you pick in the window still works,
   and loading a save still restores its weather.
 - **Wet streets**: *Fixed* holds the ground wetness and the puddles at the chosen levels, with or without rain.
+- **Rain look**: the game draws rain in two parts. The *far curtain* is a streak texture over everything farther than
+  25 m (fading in up to 50 m, a finer layer up to 100 m), tinted by the sky light; it is what shows against fog, and with a
+  lighter fog its start can look like a band. Its opacity, lightness (colour multiplier: against a dark background it looks
+  almost like opacity) and start distance (from 0.5 m; a tick on the slider marks the game's 25 m) can be changed.
+  *Near drops* are the falling streaks and splashes within ~25 m: opacity and density. **Density costs frame rate**: every
+  drop is a ray cast when its mesh is rebuilt (one of 64 meshes each frame) and is drawn as 9 vertices. On a weak computer,
+  near drops density at 0 wins a little frame rate; the missing near rain can be made up for by bringing the far curtain
+  right up to the player. In the game the
+  drops land only on colliders of the Default layer (paving, porches, roofs) and fall through bare ground without a splash,
+  so the rain looks patchy; *Fix patchy near rain* (on by default) lets them land on the ground and the landmarks too.
 
 ### Sky
 
@@ -337,7 +355,7 @@ hand is kept); when every value is back to the game's, the game's physics rate i
 (`Mode`, `KeepVolumetricLight`), `Fog.Global`, `Fog.<weather>`, `Fog.Advanced`, `Distance.Rendering`,
 `Distance.Streaming`, `Distance.Detail`, `Player` (with `AutoPhysicsRate`), `Physics` (`Rate`), `UpdateRates`, `Photo`, `Image`, `Memory`, `Loading`, `Monitor`,
 `Sky.Clouds`, `Sky.Day`, `Sky.Night`, `Sky.Bodies`, `Sky.Colors`, `Sky.Elements`, `Sky.Place`, `Sky.Wetness`, `Life`, `Lantern`,
-`Plague` (infected districts), `Presets` (deleted built-in presets, first-start flag), `LightProbes` (interior lighting),
+`Plague` (infected districts), `Rain` (rain look), `Presets` (deleted built-in presets, first-start flag), `LightProbes` (interior lighting),
 `Recorder`, `Route`, `Debug` (diagnostics, all off: `ProfileCoroutines`, `ProfileUpdates`, `ProfileActivation` log slow
 coroutines, `Update`s and component wake-ups of the game and of plugins; `FrameRateCap`). In the file, `-1` means "as in the game" for absolute values and `1` for
 multipliers. Edit the file with the game closed (or use the window).

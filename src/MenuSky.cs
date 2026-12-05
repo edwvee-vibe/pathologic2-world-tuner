@@ -50,6 +50,77 @@ namespace Pathologic2WorldTuner
                 ? $"Now: ground {rm.terrainWetness * 100f:0}%, puddles {rm.puddleWetness * 100f:0}%, rain {rm.actualRainIntensity * 100f:0}%. " +
                   "Fixed keeps wet ground and puddles without rain (or dry ones in the rain). Saved."
                 : "Rain is not available yet.", hintStyle);
+
+            GUILayout.Space(8);
+            GUILayout.Label("Rain look", headerStyle);
+            FloatRow("Far curtain opacity", RainTweaks.CurtainOpacity, 0f, 3f, 0.05f, Mode.Scale, 1f, v => v <= 0f ? "hidden" : $"x{v:0.00}");
+            FloatRow("Far curtain lightness", RainTweaks.CurtainLightness, 0f, 3f, 0.05f, Mode.Scale, 1f, v => $"x{v:0.00}");
+            CurtainDistanceRow();
+            FloatRow("Near drops opacity", RainTweaks.DropsOpacity, 0f, 5f, 0.05f, Mode.Scale, 1f, v => v <= 0f ? "hidden" : $"x{v:0.00}");
+            FloatRow("Near drops density", RainTweaks.DropsDensity, 0f, 4f, 0.05f, Mode.Scale, 1f, v => $"x{v:0.00}");
+            GUILayout.Label("   Density costs frame rate: every drop is a ray cast and part of a mesh rebuilt every second.", hintStyle);
+            PlainToggle(RainTweaks.FixPatchyDrops, " Fix patchy near rain (drops land on the ground and landmarks, splashes everywhere)");
+            GUILayout.Label(RainTweaks.Status(), valueStyle);
+            GUILayout.Label("The game draws rain in two parts. The far curtain is a streak texture over everything farther than its start " +
+                            "distance (fading in up to twice that distance, a finer layer up to four times), tinted by the sky light: it is " +
+                            "what shows against fog, and with a lighter fog its start can look like a band. Near drops are the falling streaks " +
+                            "and splashes within ~25 m; in the game they land only on some objects (paving, porches, roofs) and fall through bare ground " +
+                            "without a splash, so the rain looks patchy: the fix (on by default) lets them land on the ground and landmarks too. Lightness multiplies the streaks' colour: against a dark background it looks almost like opacity, against bright fog it makes them darker or lighter than the fog. " +
+                            "Opacity above x1 does not make the curtain more opaque than in the heaviest rain, " +
+                            "nor the splashes more than in the game. The amount of rain itself is in Sky > Rain. Saved.", hintStyle);
+        }
+
+        /// <summary>
+        /// Where the far curtain starts: a log slider from 0.5 to 200 m with a tick at the game's distance (on a log scale it is
+        /// not where one expects), plus the "Game" button (-1).
+        /// </summary>
+        private static void CurtainDistanceRow()
+        {
+            const float max = 200f;
+            float min = RainTweaks.MinCurtainDistance;
+            ConfigEntry<float> entry = RainTweaks.CurtainDistance;
+            bool isGame = entry.Value < 0f;
+            float value = Mathf.Clamp(isGame ? RainTweaks.GameCurtainDistance : entry.Value, min, max);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Far curtain starts at", GUILayout.Width(LabelWidth));
+            float t = Mathf.InverseLerp(Mathf.Log(min), Mathf.Log(max), Mathf.Log(value));
+            float newT = GUILayout.HorizontalSlider(t, 0f, 1f, GUILayout.Width(SliderWidth));
+            if (Event.current.type == EventType.Repaint)
+            {
+                DrawSliderTick(GUILayoutUtility.GetLastRect(),
+                    Mathf.InverseLerp(Mathf.Log(min), Mathf.Log(max), Mathf.Log(Mathf.Clamp(RainTweaks.GameCurtainDistance, min, max))));
+            }
+            GUILayout.Label("  " + (value < 10f ? $"{value:0.0} m" : $"{value:0} m") + (isGame ? " (game)" : ""), valueStyle,
+                GUILayout.Width(ValueWidth));
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Game", isGame ? selectedButton : GUI.skin.button, GUILayout.Width(ButtonWidth)) && !isGame)
+            {
+                entry.Value = -1f;
+                Plugin.RequestSave();
+            }
+            GUILayout.EndHorizontal();
+            if (Math.Abs(newT - t) > 0.0001f)
+            {
+                float v = Mathf.Exp(Mathf.Lerp(Mathf.Log(min), Mathf.Log(max), newT));
+                v = v < 10f ? Mathf.Round(v * 2f) / 2f : v < 100f ? Mathf.Round(v) : Mathf.Round(v / 10f) * 10f;
+                v = Mathf.Clamp(v, min, max);
+                if (Math.Abs(entry.Value - v) > 0.00001f)
+                {
+                    entry.Value = v;
+                    Plugin.RequestSave();
+                }
+            }
+        }
+
+        /// <summary>A small vertical mark under a horizontal slider at position t (0-1) of its track.</summary>
+        private static void DrawSliderTick(Rect slider, float t)
+        {
+            float thumb = GUI.skin.horizontalSliderThumb.fixedWidth > 0f ? GUI.skin.horizontalSliderThumb.fixedWidth : 10f;
+            float x = slider.x + thumb * 0.5f + t * (slider.width - thumb);
+            Color old = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, 0.6f);
+            GUI.DrawTexture(new Rect(Mathf.Round(x) - 1f, slider.yMax - 2f, 2f, 7f), Texture2D.whiteTexture);
+            GUI.color = old;
         }
 
         // ------------------------------------------------------------ Sky tab
