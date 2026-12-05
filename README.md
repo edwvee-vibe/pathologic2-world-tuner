@@ -172,9 +172,24 @@ Below the layers:
   *Near drops* are the falling streaks and splashes within ~25 m: opacity and density. **Density costs frame rate**: every
   drop is a ray cast when its mesh is rebuilt (one of 64 meshes each frame) and is drawn as 9 vertices. On a weak computer,
   near drops density at 0 wins a little frame rate; the missing near rain can be made up for by bringing the far curtain
-  right up to the player. In the game the
-  drops land only on colliders of the Default layer (paving, porches, roofs) and fall through bare ground without a splash,
-  so the rain looks patchy; *Fix patchy near rain* (on by default) lets them land on the ground and the landmarks too.
+  right up to the player.
+
+  **Fix patchy near rain** (on by default, `[Rain] FixPatchyDrops`). Without it the near rain is missing in parts of
+  the town, most of all in the steppe.
+  - *How the game places a drop.* It picks a random spot within 25 m of the camera and casts a ray down to it from about
+    37 m above (tilted by the wind) to find what the drop hits. The drop then falls from 50 m above that point down to
+    it and splashes there.
+  - *Why some drops are lost.* The ray only checks the colliders on the layers in the rain's layer mask, and the game's
+    mask holds just one layer, *Default*. Paving, porches, roofs, fences and many props are on it. The ground of the town
+    is not: it is a terrain collider on the *Terrain* layer. The landmarks are on *Key Building*. Over bare ground the
+    ray finds nothing, and the game puts the drop's end 37 m below the camera. The drop then falls through the ground, is
+    seen only in the upper part of its fall and leaves no splash. So the rain looks normal where something with a
+    Default collider happens to be underfoot and thin, with no splashes, everywhere else. Paved streets and yards break
+    up into patches; the steppe, which is almost all bare terrain, has hardly any near rain.
+  - *The fix* adds the *Terrain* and *Key Building* layers to the rain's layer mask, so the drops land on the ground and
+    on the landmarks as well, with splashes everywhere. The number of rays stays the same, so it costs nothing. It
+    takes about a second to show, as the game rebuilds one of its 64 drop meshes per frame. Turned off, the game's mask
+    comes back.
 
 ### Sky
 
@@ -369,6 +384,10 @@ multipliers. Edit the file with the game closed (or use the window).
   at Game. A change re-runs the game's copy, which restores the game's values first. The date is
   `GameSettingsData.OffsetTime` (used only by the sky). Weather lock: prefixes on the script component's
   `SetWeatherSample*` / `SetWeatherLayerWeight*`. Wetness: `RainManager.terrainWetness/puddleWetness` every frame (Fixed only).
+  Rain look: the far curtain is `Rain.Wall` (shader `Rain/Wall`); its opacity is `_Params.z` rewritten in a `LateUpdate`
+  postfix (only while not x1), its lightness `_Color`, its start distance the scale of its cylinder. The near drops are
+  `Rain.Drops` (`maxParticles`, `_StreakTint`/`_SplashTint` alpha). The patchy-rain fix is `RainManager.rainColliders`
+  (`Default` in the game) plus layers 23 *Terrain* and 20 *Key Building*.
   The game's smooth updaters (weather, environment, house loaders) accumulate scaled time and stop at game speed 0; while the
   world is stopped the mod runs the weather and environment updates itself twice a second, so sky and time changes still show.
 - Life: `ExternalOptimizationSettings.CrowdSpawnMin/MaxDistance`, `CrowdDestroyDistance`, `MaxOutdoorCrowdEntityCount`;
