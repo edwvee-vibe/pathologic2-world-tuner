@@ -16,10 +16,12 @@ namespace Pathologic2WorldTuner
     ///   _Params.z = rain intensity every frame.
     /// - Rain.Drops: 64 meshes of falling streaks and splashes within 10-25 m (shader Rain/Drops), drops = intensity x
     ///   maxParticles (8096). Alpha = texture alpha x _StreakTint.a (streaks, texture alpha up to 0.17) or _SplashTint.a
-    ///   (splashes, texture alpha up to 1). Each drop is placed by a ray from ~37 m above the camera down to the first collider in
-    ///   RainManager.rainColliders, which is only layer 0 Default in the game's asset. The city ground (TerrainCollider) is on
-    ///   layer 23 Terrain and landmarks on 20 Key Building, so over bare ground the ray misses: the drop falls 37 m below the
-    ///   camera with no splash. Splashes show only where a Default collider happens to be (paving, porches, roofs), in patches.
+    ///   (splashes, texture alpha up to 1). Each drop is placed by a ray (DropsMesh: raycastLength 175 in the asset, starting
+    ///   87.5 m above the camera) down to the first collider in RainManager.rainColliders, which is only layer 0 Default in the
+    ///   game's asset; the drop falls from 50 m above the hit down to it (_Streak.z). The city ground (TerrainCollider) is on
+    ///   layer 23 Terrain and landmarks on 20 Key Building, so over bare ground the ray misses and the game puts the drop's end
+    ///   87.5 m below the camera: its whole fall is 37.5-87.5 m underground, so neither the streak nor the splash is ever seen.
+    ///   Near rain shows only where a Default collider happens to be (paving, porches, roofs), in patches.
     /// Options: curtain opacity (a LateUpdate postfix, installed only while not x1, rewrites _Params.z, capped at 1 so the
     /// blend never gets alpha above 1), curtain lightness (_Color.rgb), curtain distance (the cylinder's scale), drops opacity
     /// (tint alphas; the splashes capped at x1), drops density (maxParticles) and FixPatchyDrops (on by default; adds Terrain and Key Building

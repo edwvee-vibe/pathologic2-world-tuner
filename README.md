@@ -176,16 +176,16 @@ Below the layers:
 
   **Fix patchy near rain** (on by default, `[Rain] FixPatchyDrops`). Without it the near rain is missing in parts of
   the town, most of all in the steppe.
-  - *How the game places a drop.* It picks a random spot within 25 m of the camera and casts a ray down to it from about
-    37 m above (tilted by the wind) to find what the drop hits. The drop then falls from 50 m above that point down to
-    it and splashes there.
+  - *How the game places a drop.* It picks a random spot within 25 m of the camera and casts a ray down to it from 87.5 m
+    above (tilted by the wind) to find what the drop hits. The drop then falls from 50 m above that point down to it and
+    splashes there.
   - *Why some drops are lost.* The ray only checks the colliders on the layers in the rain's layer mask, and the game's
     mask holds just one layer, *Default*. Paving, porches, roofs, fences and many props are on it. The ground of the town
     is not: it is a terrain collider on the *Terrain* layer. The landmarks are on *Key Building*. Over bare ground the
-    ray finds nothing, and the game puts the drop's end 37 m below the camera. The drop then falls through the ground, is
-    seen only in the upper part of its fall and leaves no splash. So the rain looks normal where something with a
-    Default collider happens to be underfoot and thin, with no splashes, everywhere else. Paved streets and yards break
-    up into patches; the steppe, which is almost all bare terrain, has hardly any near rain.
+    ray finds nothing, and the game puts the drop's end 87.5 m below the camera. Falling from 50 m above that point, the
+    drop stays at least 37.5 m underground all the way down: neither its streak nor its splash is ever seen. So the near
+    rain falls only where something with a Default collider happens to be underfoot, and nowhere else. Paved streets
+    and yards break up into patches; the steppe, which is almost all bare terrain, has hardly any near rain at all.
   - *The fix* adds the *Terrain* and *Key Building* layers to the rain's layer mask, so the drops land on the ground and
     on the landmarks as well, with splashes everywhere. The number of rays stays the same, so it costs nothing. It
     takes about a second to show, as the game rebuilds one of its 64 drop meshes per frame. Turned off, the game's mask
