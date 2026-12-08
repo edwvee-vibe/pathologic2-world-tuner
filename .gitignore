@@ -4,3 +4,13 @@ dist/
 .vs/
 .vscode/
 *.user
+unity/Library/
+unity/Temp/
+unity/Logs/
+unity/UserSettings/
+unity/obj/
+unity/*.log
+unity/*.csproj
+unity/*.sln
+res/*.manifest
+res/res

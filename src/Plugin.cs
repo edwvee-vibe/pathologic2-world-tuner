@@ -19,7 +19,7 @@ namespace Pathologic2WorldTuner
     {
         public const string Guid = "pathologic2.worldtuner";
         public const string Name = "Pathologic 2 World Tuner";
-        public const string Version = "1.3.0";
+        public const string Version = "1.4.0";
 
         internal static ManualLogSource Log;
         internal static ConfigFile Cfg;
@@ -38,7 +38,7 @@ namespace Pathologic2WorldTuner
             SpeedTick = PlayerSpeed.Tick, DistanceFrame = DistanceTweaks.FrameTick, TimeFrame = TimeTweaks.FrameTick,
             FreezeFrame = NpcFreeze.Tick, FreeCameraTick = FreeCamera.Tick, MemoryTick = MemoryTweaks.Tick,
             SkyTick = SkyTweaks.Tick, SkyFrame = SkyTweaks.FrameTick, LifeTick = LifeTweaks.Tick, LoadingTick = LoadingTweaks.Tick, RatesTick = UpdateRates.Tick, PlagueTick = PlagueTweaks.Tick, PlagueFrame = PlagueTweaks.FrameTick, RainTick = RainTweaks.Tick, ShaderTimeFrame = FrozenShaderTime.FrameTick,
-            FreeCameraRestore = FreeCamera.WatchRestore, LightProbesFrame = LightProbeRebuild.FrameTick;
+            FreeCameraRestore = FreeCamera.WatchRestore, LightProbesFrame = LightProbeRebuild.FrameTick, QualityTick = QualityTweaks.Tick;
         private PhysicsMeter meter;
         private HitchMonitor monitor;
         private static string osdText;
@@ -82,6 +82,9 @@ namespace Pathologic2WorldTuner
             ActivationProbe.BindConfig(Config);
             FrameCap.BindConfig(Config);
             LightProbeRebuild.BindConfig(Config);
+            QualityTweaks.BindConfig(Config);
+            DialogLighting.BindConfig(Config);
+            SkinAo.BindConfig(Config);
 
             // Sliders change values often, so the file is written on mouse release, not on every change.
             Config.SaveOnConfigSet = false;
@@ -94,6 +97,7 @@ namespace Pathologic2WorldTuner
             TryPatch(harmony, typeof(DistancePatches), "quality settings");
             TryPatch(harmony, typeof(TimePatches), "time of day (save guard)");
             TryPatch(harmony, typeof(RainStartPatches), "rain look");
+            TryPatch(harmony, typeof(DialogPatches), "dialog lights");
             CoroutineProbe.Install(harmony);
             UpdateProbe.Install(harmony);
             ActivationProbe.Install(harmony);
@@ -110,6 +114,7 @@ namespace Pathologic2WorldTuner
             try
             {
                 Presets.ApplyInstallDefaults();
+                Presets.ApplyQualityDefaults();
             }
             catch (Exception e)
             {
@@ -218,6 +223,11 @@ namespace Pathologic2WorldTuner
                 SafeTick("update rates", RatesTick);
                 SafeTick("plague", PlagueTick);
                 SafeTick("rain", RainTick);
+                if (QualityTweaks.CompareWithGame && !(Menu.IsOpen && Menu.CurrentTab == Menu.QualityTab))
+                {
+                    QualityTweaks.CompareWithGame = false; // A/B ends with the tab
+                }
+                SafeTick("render quality", QualityTick);
                 if (FreeCamera.Active)
                 {
                     SafeTick("free camera", FreeCameraTick);

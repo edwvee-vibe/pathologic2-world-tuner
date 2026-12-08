@@ -815,6 +815,7 @@ namespace Pathologic2WorldTuner
             {
                 DistanceTweaks.OnGameQualityApplied();
                 MemoryTweaks.OnGameQualityApplied();
+                QualityTweaks.OnGameQualityApplied();
             }
             catch (Exception e)
             {

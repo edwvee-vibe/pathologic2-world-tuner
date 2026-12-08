@@ -12,7 +12,8 @@ using UnityStandardAssets.ImageEffects;
 namespace Pathologic2WorldTuner
 {
     /// <summary>
-    /// The window (IMGUI): tabs Fog, Distance, Weather, Sky, Life & Lights, Time & Player, Free Camera & Image, Memory & Loading
+    /// The window (IMGUI): tabs Fog, Distance, Weather, Sky, Life & Lights, Time & Player, Free Camera & Image, Memory & Loading,
+    /// Screen Effects, Render Quality (MenuQuality.cs)
     /// (Sky and Life in MenuSky.cs, Photo in MenuPhoto.cs, Memory in MenuMemory.cs). Values come from the same ConfigEntry objects as the config file
     /// and are saved back to it on mouse release (Plugin.RequestSave). Weather and time are one-off actions and are not saved.
     /// </summary>
@@ -24,7 +25,7 @@ namespace Pathologic2WorldTuner
         private const float ContentWidth = BaseWidth - 28f - 24f;
         private const float LabelWidth = 200f, SliderWidth = 270f, ValueWidth = 160f, ButtonWidth = 62f;
 
-        private static readonly string[] Tabs = { "Fog", "Distance", "Weather", "Sky", "Life & Lights", "Time & Player", "Free Camera & Image", "Memory & Loading", "Screen Effects" };
+        private static readonly string[] Tabs = { "Fog", "Distance", "Weather", "Sky", "Life & Lights", "Time & Player", "Free Camera & Image", "Memory & Loading", "Screen Effects", "Render Quality" };
         private static readonly string[] FogModes = { "Off (game)", "Global", "Per weather" };
 
         public static bool IsOpen { get; private set; }
@@ -34,12 +35,12 @@ namespace Pathologic2WorldTuner
         private static int lastChangeFrame = -1;
         private static int tab;
 
-        internal const int FogTab = 0, DistanceTab = 1, WeatherTab = 2, SkyTab = 3, LifeTab = 4, TimeTab = 5, PhotoTab = 6, MemoryTab = 7, ScreenFxTab = 8;
+        internal const int FogTab = 0, DistanceTab = 1, WeatherTab = 2, SkyTab = 3, LifeTab = 4, TimeTab = 5, PhotoTab = 6, MemoryTab = 7, ScreenFxTab = 8, QualityTab = 9;
         internal static int CurrentTab => tab;
 
         private static string physicsText;
         private static Vector2 scroll;
-        private static readonly float[] contentHeight = new float[9];
+        private static readonly float[] contentHeight = new float[10];
         private static string fogWeather;
         private static ConfigEntry<KeyboardShortcut> waitingFor;
         private static readonly Dictionary<ConfigEntryBase, float> pending = new Dictionary<ConfigEntryBase, float>();
@@ -106,6 +107,7 @@ namespace Pathologic2WorldTuner
                 case LifeTab: return Presets.Life;
                 case MemoryTab: return Presets.Memory;
                 case PhotoTab: return Presets.Image;
+                case QualityTab: return Presets.Quality;
                 default: return null;
             }
         }
@@ -215,6 +217,7 @@ namespace Pathologic2WorldTuner
                     case PhotoTab: DrawPhoto(); break;
                     case MemoryTab: DrawMemory(); break;
                     case ScreenFxTab: DrawScreenFx(); break;
+                    case QualityTab: DrawQuality(); break;
                 }
             }
             catch (Exception e)

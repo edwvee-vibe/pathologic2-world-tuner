@@ -371,6 +371,29 @@ namespace Pathologic2WorldTuner
             Plugin.Log.LogInfo("First start: the Enhanced fog and distance presets are applied");
         }
 
+        /// <summary>
+        /// Render Quality (1.4.0) starts from the Recommended preset, once per config: also for an existing install, which had
+        /// no such tab before.
+        /// </summary>
+        internal static void ApplyQualityDefaults()
+        {
+            ConfigEntry<bool> done = Plugin.Cfg.Bind("Presets", "QualityDefaultsApplied", false,
+                "Set after the first start of 1.4.0, when the Recommended render quality preset was applied. false = apply it again.");
+            if (done.Value)
+            {
+                return;
+            }
+            Quality.EnsureLoaded();
+            PresetStore.Preset recommended = Quality.Find("Recommended");
+            if (recommended != null)
+            {
+                Quality.Apply(recommended, true);
+            }
+            done.Value = true;
+            Plugin.RequestSave();
+            Plugin.Log.LogInfo("First start of 1.4.0: the Recommended render quality preset is applied");
+        }
+
         private static PresetStore.Preset B(string name, params string[] pairs) => PresetStore.BuiltIn(name, pairs);
 
         internal static readonly PresetStore Fog = new PresetStore("fog", "Fog",
@@ -458,5 +481,22 @@ namespace Pathologic2WorldTuner
                 B("Noir", "Image.Saturation", "0", "Image.Contrast", "1.45", "Image.Exposure", "-0.2", "Image.Bloom", "1.2",
                     "Image.VignetteAmount", "0.4")
             });
+
+        internal static readonly PresetStore Quality = new PresetStore("quality", "Render Quality",
+            d => PresetStore.InSections(d, "Quality.*"),
+            new[]
+            {
+                B("Game"),
+                B("Recommended", "Quality.AO.Samples", "High", "Quality.Textures.Anisotropic", "Forced16x",
+                    "Quality.SkinAO.Enabled", "true"),
+                B("Enhanced", "Quality.AO.Samples", "High", "Quality.AO.BlurPasses", "2", "Quality.ContactShadows.RaySamples", "32",
+                    "Quality.SunShadows.FilterSamples", "32", "Quality.SunShadows.BlockerSamples", "16", "Quality.VolumetricLight.Samples", "6",
+                    "Quality.Textures.Anisotropic", "Forced16x", "Quality.SkinAO.Enabled", "true"),
+                B("Ultra", "Quality.AO.Samples", "VeryHigh", "Quality.AO.BlurPasses", "2", "Quality.ContactShadows.RaySamples", "64",
+                    "Quality.SunShadows.ShadowMapSize", "Size8192", "Quality.SunShadows.FilterSamples", "48",
+                    "Quality.SunShadows.BlockerSamples", "16", "Quality.VolumetricLight.Samples", "12", "Quality.Textures.Anisotropic", "Forced16x",
+                    "Quality.SkinAO.Enabled", "true")
+            },
+            null, QualityTweaks.Apply);
     }
 }

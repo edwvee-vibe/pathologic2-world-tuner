@@ -28,6 +28,13 @@ drop with a ray that hits only some objects (paving, porches, roofs), not the gr
 put deep underground and are not seen at all, and the rain shows only in patches. With the fix they land on the ground
 and on the landmarks too. On by default. See *Rain look* in *Weather* below.
 
+**It also improves ambient occlusion and adds it to NPC skin.** The game's SSAO runs at its lowest quality, and it never
+reaches skin at all: faces, hands and the bare bodies of half-dressed characters use a skin shader that is drawn after
+the pass the occlusion goes into, so NPCs often look too flat, especially in overcast weather. The mod raises the SSAO
+quality and draws its own subtle occlusion on all skin and only on skin (eye sockets, the nose, the neck under the
+collar, arms against the body, knees), keeping the skin tone as it is in the game. On by default. See *Render
+quality* below.
+
 The mod also gives a better **free camera** (**F9**) than the developers' one, and can **record a walk and play it
 back** (**F11** / **Shift+F11**) for repeatable comparisons of settings.
 
@@ -46,6 +53,9 @@ Everything is changed in memory at runtime. The mod does not modify game files, 
 - **Free camera** (**F9**) and **image** (post-processing): fly with the world stopped or running, houses load around
   the camera, depth of field, the engine's colour filters (exposure, contrast, saturation, white balance, bloom,
   vignette, chromatic aberration and more).
+- **Render quality**: what the game's graphics menu only switches on and off: ambient occlusion samples, radius and
+  blur, contact shadow rays, the sun's shadow map size and soft-shadow samples, volumetric light samples, 16x anisotropic
+  filtering, ambient occlusion on NPC skin (faces, hands, bare bodies); an A/B button and the frame time to see what each gives and costs.
 - **Memory & loading**: hitch monitor, a recorder of what the game loads while you walk, the game's memory cleanup, garbage collector, loading and texture streaming.
 - **Route recording and playback** (**F11** / **Shift+F11**): the same walk, with doors, again and again, optionally
   with the load recorder and as unattended runs that load a save by themselves.
@@ -54,7 +64,7 @@ Everything is changed in memory at runtime. The mod does not modify game files, 
   switches physics to 120 Hz, on by default), a smoother stop when
   running ends (off by default) and no field-of-view kick on landing after a jump (removed by default).
 
-**Presets** on the Fog, Distance, Sky, Life & Lights, Memory & Loading tabs and for the image: a drop-down with
+**Presets** on the Fog, Distance, Sky, Life & Lights, Memory & Loading, Render Quality tabs and for the image: a drop-down with
 built-in presets and your own, saved as shareable text files in `BepInEx\config\pathologic2-world-tuner-<tab>-presets\`.
 Any preset except *Game* can be deleted (built-in ones are hidden and come back with *Restore built-in*).
 
@@ -256,6 +266,33 @@ strength is source x kind. While the tab is open, the sources whose effect is on
 Low stamina is off by default. Low health stays until you heal. The grey streaks at the screen edges while infected are most likely
 drawn by the interface, not by these effects.
 
+### Render quality
+
+The game's graphics menu switches these effects on and off; their quality is fixed in the scene, mostly low:
+
+| Setting | Game | Notes |
+|---|---|---|
+| Ambient occlusion samples (Amplify Occlusion, menu: SSAO) | Low (lowest of four) | High costs about twice Low; Very high more |
+| AO intensity / radius / contrast | 0.8 / 1.5 m / 4 | contrast is the power exponent: 4 gives dark, hard edges |
+| AO blur passes / radius / sharpness | 1 / 2 / 10 | a second pass hides the noise left |
+| AO fade | from 100 m over 50 m | |
+| Contact shadow ray samples (NGSS, menu: Contact shadows) | 16 | NGSS's own default is 64; fewer gaps in thin shadows |
+| Contact shadow length / softness / thickness | 1 / 0.25 / 0.1 | |
+| Sun shadow map size | chosen by Unity (up to 4096) | 8192: sharper, steadier far shadows; about 128-256 MB of video memory |
+| Sun soft-shadow filter / blocker samples (NGSS) | 24 / 12 at the highest menu shadow quality | NGSS's own default 48 / 16 |
+| Volumetric light samples per ray | 3 | 6-12: shafts and lamp glow shimmer less |
+| Anisotropic filtering | the menu's switch (Unity forces 9x) | 16x on every texture, almost free |
+| Skin occlusion (all NPC skin: faces, hands, bare bodies) | none: the skin shader is forward-only, the game's SSAO never reaches it | the mod's own occlusion, only on skin pixels: intensity, radius (10-15 cm for faces), samples, distance; dialog close-ups optional (off by default) |
+| Dialog close-ups: key and back light shadows | hard, hardly visible | Soft goes through the game's NGSS lighting shader: thin, visible shadows of the nose and hair strands (experimental) |
+| Dialog close-ups: shadow map size of those lights | chosen by Unity | 256 / 512 (wider, blurrier edges with Soft) up to 4096 |
+
+Presets: *Recommended* (AO High, 16x, skin occlusion on; applied once on the first start of 1.4.0), *Enhanced*
+(AO High, more samples everywhere, 16x, skin occlusion) and *Ultra* (AO Very high, 8192 shadow map, NGSS 48/16,
+volumetric 12, skin occlusion). *Game* puts back everything as in the game. The skin occlusion is subtle by default
+(intensity 0.54): stronger reads as a darker skin tone rather than shade. **Compare with the game (A/B)** puts the game's values back while it is pressed in, next to the frame
+time (and the GPU time where Unity reports it). An effect that is off in the game's menu stays off; the tab says so.
+Texture streaming is on the Memory & loading tab, reflection distance on the Distance tab.
+
 ### Memory & loading
 
 The author has not noticed a clear effect from these settings.
@@ -425,6 +462,18 @@ multipliers. Edit the file with the game closed (or use the window).
 - Memory: `ExternalOptimizationSettings.MemoryStrategyTimeEventPeriod` and the timer of `MemoryStrategyService`;
   `GarbageCollector.GCMode` and `incrementalTimeSliceNanoseconds`; `Application.backgroundLoadingPriority`;
   `QualitySettings.asyncUpload*` and `streamingMipmaps*` (re-applied after the game applies its graphics settings).
+- Render quality: fields of `AmplifyOcclusionEffect` and `NGSS_ContactShadows` on the game camera, `NGSS_Directional`
+  `NGSS_FILTER_SAMPLERS/TEST_SAMPLERS` (re-applied after `GraphicsSettingsApplier.ApplyQualitySettings`, which writes them
+  from the menu's shadow quality), `Light.shadowCustomResolution` of the sun, `Texture.SetGlobalAnisotropicFilteringLimits`.
+  The game's values are taken from each object the first time it is seen. Volumetric light: a postfix on
+  `VolumetricLight.VolumetricLightRenderer_PreRenderEvent` (which sets `_SampleCount` = 3 every frame), installed only while
+  the setting is not Game. Dialog close-ups: a postfix on `DialogCameraController.InternalInitialise` (the rig of three spot
+  lights that light only the speaker, created for every dialog) sets `Light.shadows` and `shadowCustomResolution`.
+  Skin occlusion: a command buffer at `AfterForwardOpaque` of the game camera and the dialog camera draws the visible
+  renderers with the skin shader (`PreIntegratedSkin`) into a mask (camera-space normal and eye depth, depth-tested against
+  the camera's depth), computes scalable AO (as in Post Processing Stack v2) for mask pixels from `_CameraDepthTexture`
+  merged with the mask depth, blurs it inside the mask and multiplies the image there. The shader is in an AssetBundle
+  built with Unity 2022.3.62f3 and embedded in the DLL; nothing is written to disk.
 
 ## Building from source
 
@@ -440,6 +489,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 [-GameDir "D:\Ga
 ```
 
 The default game path is `C:\Program Files (x86)\Steam\steamapps\common\Pathologic`.
+
+The skin occlusion shader (`unity\Assets\WorldTuner\SkinAO.shader`) is built into `res\worldtuner-shaders`, which is
+kept in the repository; rebuild it only after changing the shader. It needs Unity 2022.3.62f3 (the game's version) with
+Windows build support:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File build-shaders.ps1 [-Unity "C:\Program Files\Unity 2022.3.62f3\Editor\Unity.exe"]
+```
 
 ## About this mod
 
