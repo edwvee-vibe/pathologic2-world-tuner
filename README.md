@@ -268,6 +268,10 @@ drawn by the interface, not by these effects.
 
 ### Render quality
 
+**In short: what is worth changing is already set by default** (the *Recommended* preset: AO High, 16x anisotropic
+filtering, skin occlusion). The rest of the tab is for tinkering: those changes are either a matter of taste, or cost a
+lot of frame time for a gain in quality that is hard to notice.
+
 The game's graphics menu switches these effects on and off; their quality is fixed in the scene, mostly low:
 
 | Setting | Game | Notes |
